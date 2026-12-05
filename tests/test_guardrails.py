@@ -6,7 +6,6 @@ A failing test here means a project invariant broke, not a flaky behaviour.
 import ast
 import re
 import sys
-import tomllib
 from pathlib import Path
 
 import fitz
@@ -20,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 PROFILES = ROOT / "profiles"
 
+# PyMuPDF is AGPL-3.0; adding another PDF library needs explicit approval.
 LOCKED_DEPS = {"pymupdf", "pdfplumber", "rapidfuzz", "pandas", "pyyaml",
                "streamlit", "pydantic", "openpyxl"}
 # import name -> allowed. numpy comes with pandas; scipy is an optional speed-up in matcher.py.
@@ -65,6 +65,7 @@ def test_only_locked_third_party_imports(path):
 
 
 def test_declared_dependencies_are_the_locked_set():
+    tomllib = pytest.importorskip("tomllib")
     deps = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
     names = {re.split(r"[<>=!~ ]", d, maxsplit=1)[0].lower() for d in deps}
     assert names == LOCKED_DEPS
@@ -80,6 +81,24 @@ def test_src_has_no_edc_specific_names():
 @pytest.mark.parametrize("name", list_profiles(PROFILES))
 def test_every_shipped_profile_loads(name):
     load_profile(PROFILES / f"{name}.yaml", PROFILES)
+
+
+@pytest.mark.parametrize("name", list_profiles(PROFILES))
+def test_child_profiles_classify_cdisc_annotations_like_parent(name, sample_acrf_path):
+    # Ablation finding: agents overriding classification_rules dropped parent rules (7 of 9 runs).
+    # A child profile may add patterns but must keep the parent's behaviour on the CDISC sample aCRF.
+    import yaml
+    from src.rule_engine import RuleEngine
+    parent = yaml.safe_load((PROFILES / f"{name}.yaml").read_text())["meta"].get("parent")
+    if not parent:
+        pytest.skip("no parent")
+    child = RuleEngine(load_profile(PROFILES / f"{name}.yaml", PROFILES))
+    base = RuleEngine(load_profile(PROFILES / f"{parent}.yaml", PROFILES))
+    doc = fitz.open(str(sample_acrf_path))
+    samples = {(a.info["content"], a.info["subject"]) for page in doc for a in page.annots()}
+    diff = {c: (base.classify(c, s)[0], child.classify(c, s)[0]) for c, s in samples
+            if base.classify(c, s)[0] != child.classify(c, s)[0]}
+    assert not diff, f"{name} changes parent classification: {diff}"
 
 
 # --- writer.py call order (PyMuPDF FreeText rules) ---------------------------

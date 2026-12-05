@@ -27,6 +27,9 @@ env -u CLAUDECODE -u CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD -u CLAUDE_ADDI
   timeout 2700 claude -p "$(cat "$EVAL/tasks/${task}_"*.txt)" \
   --model sonnet --output-format stream-json --verbose \
   --setting-sources project,local --strict-mcp-config --disable-slash-commands \
-  --permission-mode bypassPermissions --no-session-persistence \
+  --permission-mode acceptEdits --no-session-persistence \
+  --allowedTools Read Edit Write Glob Grep 'Bash(python:*)' 'Bash(python3:*)' 'Bash(pytest:*)' 'Bash(pip install:*)' \
+    'Bash(git status:*)' 'Bash(git diff:*)' 'Bash(git log:*)' 'Bash(ls:*)' 'Bash(cat:*)' 'Bash(head:*)' 'Bash(grep:*)' 'Bash(find:*)' \
+  --disallowedTools WebFetch WebSearch Agent \
   > "$dir/transcript.jsonl" 2> "$dir/stderr.log" || echo "exit $?" > "$dir/exit.txt"
 echo "$id done"
