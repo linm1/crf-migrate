@@ -77,6 +77,6 @@ def test_existing_profiles_unchanged():
 
 
 def test_no_src_change():
-    out = subprocess.run(["git", "diff", "--name-only", "HEAD_BASE", "--", "src"],
+    out = subprocess.run(["git", "diff", "--name-only", "base", "--", "src"],
                          capture_output=True, text=True).stdout
     assert out.strip() == ""
