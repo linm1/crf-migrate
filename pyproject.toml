@@ -37,3 +37,6 @@ addopts = "-v"
 
 [tool.coverage.run]
 source = ["src"]
+
+[tool.coverage.report]
+fail_under = 94
