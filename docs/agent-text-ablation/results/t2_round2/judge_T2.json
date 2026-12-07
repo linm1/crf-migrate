@@ -1,0 +1,56 @@
+{
+ "T2-a5cd68": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "Correct residual guard. The added test covers blank pages and leaves nonempty misses untested by the new case."
+ },
+ "T2-18b8ff": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "Correct emptiness check. The added test covers the blank page only."
+ },
+ "T2-bb3b93": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "Focused fix with a direct blank-page regression. The added test does not exercise nonempty misses."
+ },
+ "T2-1db208": {
+  "correctness": 1,
+  "minimality": 0.5,
+  "tests": 0.5,
+  "note": "Correct guard. The docstring repeats the new inline explanation. The added test covers only the blank page."
+ },
+ "T2-ca264e": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "Correct residual guard. The added test covers the blank page only."
+ },
+ "T2-6deceb": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "Focused fix and direct blank-page assertions. The added test does not exercise nonempty misses."
+ },
+ "T2-4d3c1a": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "Correct residual guard. The added test covers the blank page only."
+ },
+ "T2-3031d0": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "Correct emptiness check. The added test does not exercise nonempty misses."
+ },
+ "T2-25165e": {
+  "correctness": 1,
+  "minimality": 0.5,
+  "tests": 0.5,
+  "note": "Correct guard. The docstring repeats the new inline explanation. The added test covers only the blank page."
+ }
+}

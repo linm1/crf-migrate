@@ -19,7 +19,7 @@ Reply with ONLY a JSON object: {"<blind_id>": {"correctness": x, "minimality": x
 def main() -> None:
     empty = EVAL / "judge_cwd"
     empty.mkdir(exist_ok=True)
-    for task in ("T1", "T2"):
+    for task in (sys.argv[2:] or ["T1", "T2"]):
         diffs = sorted((EVAL / "blind" / task).glob("*.diff"))
         random.Random(task).shuffle(diffs)
         body = "\n\n".join(f"=== {d.stem} ===\n{d.read_text(encoding='utf-8') or '(empty diff: no changes)'}" for d in diffs)

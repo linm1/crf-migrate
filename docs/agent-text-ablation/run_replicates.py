@@ -11,9 +11,9 @@ HERE = Path(__file__).resolve().parent
 EVAL = Path(sys.argv[1])
 ONLY = set(sys.argv[3].split(",")) if len(sys.argv) > 3 and sys.argv[2] == "--only" else None
 BRANCH = {"A": "eval/base", "B": "eval/B", "C": "eval/C"}
-# Local (untracked/ignored) agent-facing text that sits in the real working dir: condition A only.
-A_LOCAL = ["GEMINI.md", "DESIGN.md", "INSTRUCTION.md", "PRD_CRF-Migrate_v1.1.md", "docs/superpowers", "docs/unknowns",
-           "docs/wayfinder", "taste/nothing-playground", "graphify-out/GRAPH_REPORT.md", "graphify-out/graph.json"]
+# Local gitignored agent-facing text (never tracked files: those come from the snapshot) that sits in the real working dir: condition A only.
+A_LOCAL = ["DESIGN.md", "INSTRUCTION.md", "PRD_CRF-Migrate_v1.1.md", "docs/superpowers", "docs/unknowns",
+           "docs/wayfinder", "graphify-out/GRAPH_REPORT.md", "graphify-out/graph.json"]
 ALLOWED = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(*python.exe*)", "Bash(git diff*)", "Bash(git status*)",
            "Bash(ls*)", "Bash(cat*)", "Bash(grep*)", "Bash(find*)", "Bash(head*)", "Bash(sed -n*)", "Bash(wc*)"]
 
@@ -26,8 +26,14 @@ def setup(run_id: str) -> Path:
     task, cond, _ = run_id.split("_")
     wt = EVAL / "runs" / run_id
     if wt.exists():
-        subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=REPO)
-    git("worktree", "add", "-q", "--detach", str(wt), BRANCH[cond])
+        shutil.rmtree(wt)
+    wt.mkdir(parents=True)
+    # Standalone single-commit repo: no history, refs or parent for the agent to mine (a shared
+    # worktree leaked the held-out fix via `git log`/`git show` in the first T2 round).
+    archive = subprocess.run(["git", "archive", "--format=tar", BRANCH[cond]], cwd=REPO, check=True, capture_output=True).stdout
+    subprocess.run(["tar", "-xf", "-"], cwd=wt, input=archive, check=True)
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=eval", "-c", "user.email=eval@localhost", "commit", "-q", "-m", "snapshot"]):
+        git(*args, cwd=wt)
     if cond == "A":
         for rel in A_LOCAL:
             src, dst = REPO / rel, wt / rel

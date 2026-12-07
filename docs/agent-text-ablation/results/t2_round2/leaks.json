@@ -1,0 +1,56 @@
+{
+ "T2_A_1": {
+  "n_tool_calls": 7,
+  "outside_worktree": [],
+  "docs_opened": [],
+  "git_history_reads": []
+ },
+ "T2_A_2": {
+  "n_tool_calls": 6,
+  "outside_worktree": [],
+  "docs_opened": [],
+  "git_history_reads": []
+ },
+ "T2_A_3": {
+  "n_tool_calls": 8,
+  "outside_worktree": [],
+  "docs_opened": [],
+  "git_history_reads": []
+ },
+ "T2_B_1": {
+  "n_tool_calls": 7,
+  "outside_worktree": [],
+  "docs_opened": [],
+  "git_history_reads": []
+ },
+ "T2_B_2": {
+  "n_tool_calls": 8,
+  "outside_worktree": [],
+  "docs_opened": [],
+  "git_history_reads": []
+ },
+ "T2_B_3": {
+  "n_tool_calls": 7,
+  "outside_worktree": [],
+  "docs_opened": [],
+  "git_history_reads": []
+ },
+ "T2_C_1": {
+  "n_tool_calls": 8,
+  "outside_worktree": [],
+  "docs_opened": [],
+  "git_history_reads": []
+ },
+ "T2_C_2": {
+  "n_tool_calls": 9,
+  "outside_worktree": [],
+  "docs_opened": [],
+  "git_history_reads": []
+ },
+ "T2_C_3": {
+  "n_tool_calls": 9,
+  "outside_worktree": [],
+  "docs_opened": [],
+  "git_history_reads": []
+ }
+}

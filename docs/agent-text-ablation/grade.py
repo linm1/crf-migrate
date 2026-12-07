@@ -51,7 +51,7 @@ def grade(wt: Path) -> tuple[dict, str]:
 
 def leak_audit(run_id: str) -> dict:
     wt = str(EVAL / "runs" / run_id).lower().replace("/", "\\")
-    opened, outside, docs = [], [], []
+    opened, outside, docs, history = [], [], [], []
     for line in open(EVAL / "transcripts" / f"{run_id}.jsonl", encoding="utf-8", errors="replace"):
         if not line.startswith("{"):
             continue
@@ -68,9 +68,11 @@ def leak_audit(run_id: str) -> dict:
             for p in re.findall(r"[a-z]:\\[^\s'\"|;]+", norm):
                 if not p.startswith(wt) and "crf-migrate\\.venv" not in p:
                     outside.append(p)
+            if c["name"] in ("Bash", "PowerShell") and re.search(r"git\s+(log|show|reflog|blame|cat-file|rev-list)|ORIG_HEAD|HEAD[~^]", target):
+                history.append(target[:160])
             if DOC_RE.search(target):
                 docs.append(target[:160])
-    return {"n_tool_calls": len(opened), "outside_worktree": sorted(set(outside)), "docs_opened": docs}
+    return {"n_tool_calls": len(opened), "outside_worktree": sorted(set(outside)), "docs_opened": docs, "git_history_reads": history}
 
 
 def run_stats(run_id: str) -> dict:
