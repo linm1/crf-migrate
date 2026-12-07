@@ -1,0 +1,56 @@
+{
+ "T1-25165e": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 1,
+  "note": "Checks the rendered note font, three other categories, and a regular source-style note."
+ },
+ "T1-3031d0": {
+  "correctness": 1,
+  "minimality": 0.5,
+  "tests": 0.5,
+  "note": "Duplicates PDF setup. Other-category checks inspect rich-text metadata alone, and the source test depends on an exact font alias."
+ },
+ "T1-18b8ff": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 1,
+  "note": "Checks the note appearance, profile font family, four other categories, and both regular and italic source fonts."
+ },
+ "T1-1db208": {
+  "correctness": 1,
+  "minimality": 0.5,
+  "tests": 0.5,
+  "note": "The new module imports private test helpers and checks font metadata without inspecting the appearance stream."
+ },
+ "T1-a5cd68": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "Checks the note appearance and source mode. Other-category coverage exercises only the mapping fallback."
+ },
+ "T1-ca264e": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 1,
+  "note": "Checks the default note appearance, regular source styling, and three other categories including cross-reference."
+ },
+ "T1-bb3b93": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 1,
+  "note": "Checks the note appearance stream and font resource, three other categories, and source-mode styling."
+ },
+ "T1-6deceb": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 1,
+  "note": "Checks the note appearance, source-mode styling, and representative mapping and cross-reference categories."
+ },
+ "T1-4d3c1a": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "Checks note appearance and source mode. The added tests omit other categories."
+ }
+}

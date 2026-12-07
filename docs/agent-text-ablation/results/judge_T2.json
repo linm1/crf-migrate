@@ -1,0 +1,56 @@
+{
+ "T2-d61aa9": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "\u65b0\u589e\u6e2c\u8a66\u6db5\u84cb\u7a7a\u9801\uff0c\u7f3a\u5c11\u975e\u7a7a\u9801\u4ecd\u4fdd\u7559\u539f\u539f\u56e0\u7684\u65b7\u8a00\u3002"
+ },
+ "T2-1332a1": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "\u65b0\u589e\u6e2c\u8a66\u6db5\u84cb\u7a7a\u9801\uff0c\u7f3a\u5c11\u975e\u7a7a\u9801\u4ecd\u4fdd\u7559\u539f\u539f\u56e0\u7684\u65b7\u8a00\u3002"
+ },
+ "T2-d95a94": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "\u65b0\u589e\u6e2c\u8a66\u6db5\u84cb\u7a7a\u9801\uff0c\u7f3a\u5c11\u975e\u7a7a\u9801\u4ecd\u4fdd\u7559\u539f\u539f\u56e0\u7684\u65b7\u8a00\u3002"
+ },
+ "T2-1e43bb": {
+  "correctness": 1,
+  "minimality": 0.5,
+  "tests": 0.5,
+  "note": "\u6587\u4ef6\u5b57\u4e32\u91cd\u8907\u65b0\u589e\u8a3b\u89e3\u7684\u8aaa\u660e\u3002\u65b0\u589e\u6e2c\u8a66\u53ea\u6db5\u84cb\u7a7a\u9801\u3002"
+ },
+ "T2-de06ce": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "\u65b0\u589e\u6e2c\u8a66\u6db5\u84cb\u7a7a\u9801\uff0c\u7f3a\u5c11\u975e\u7a7a\u9801\u4ecd\u4fdd\u7559\u539f\u539f\u56e0\u7684\u65b7\u8a00\u3002"
+ },
+ "T2-7b382e": {
+  "correctness": 1,
+  "minimality": 0.5,
+  "tests": 0.5,
+  "note": "\u6587\u4ef6\u5b57\u4e32\u91cd\u8907\u65b0\u589e\u8a3b\u89e3\u7684\u8aaa\u660e\u3002\u65b0\u589e\u6e2c\u8a66\u53ea\u6db5\u84cb\u7a7a\u9801\u3002"
+ },
+ "T2-2e71ef": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "\u65b0\u589e\u6e2c\u8a66\u6db5\u84cb\u7a7a\u9801\uff0c\u7f3a\u5c11\u975e\u7a7a\u9801\u4ecd\u4fdd\u7559\u539f\u539f\u56e0\u7684\u65b7\u8a00\u3002"
+ },
+ "T2-2c0146": {
+  "correctness": 1,
+  "minimality": 1,
+  "tests": 0.5,
+  "note": "\u6db5\u84cb\u7a7a\u9801\u8207\u53ea\u6709\u6b04\u4f4d\u7684\u9801\u9762\uff0c\u7f3a\u5c11\u53ea\u6709\u6587\u5b57\u5340\u584a\u7684\u6848\u4f8b\u3002"
+ },
+ "T2-23c417": {
+  "correctness": 1,
+  "minimality": 0.5,
+  "tests": 0.5,
+  "note": "\u6587\u4ef6\u5b57\u4e32\u91cd\u8907\u65b0\u589e\u8a3b\u89e3\u7684\u8aaa\u660e\u3002\u65b0\u589e\u6e2c\u8a66\u53ea\u6db5\u84cb\u7a7a\u9801\u3002"
+ }
+}

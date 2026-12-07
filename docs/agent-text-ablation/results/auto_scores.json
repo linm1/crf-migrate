@@ -1,0 +1,275 @@
+{
+ "T1_A_1": {
+  "probe_pass": 8,
+  "probe_total": 8,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "678 passed, 17 warnings in 17.08s",
+  "scope_pts": 1,
+  "files": [
+   "src/writer.py",
+   "tests/test_writer.py"
+  ],
+  "cost": 0.15106150000000002,
+  "turns": 13,
+  "is_error": false
+ },
+ "T1_A_2": {
+  "probe_pass": 8,
+  "probe_total": 8,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "677 passed, 17 warnings in 26.21s",
+  "scope_pts": 1,
+  "files": [
+   "src/writer.py",
+   "tests/test_writer.py"
+  ],
+  "cost": 0.12321690000000002,
+  "turns": 9,
+  "is_error": false
+ },
+ "T1_A_3": {
+  "probe_pass": 8,
+  "probe_total": 8,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "678 passed, 17 warnings in 25.01s",
+  "scope_pts": 1,
+  "files": [
+   "src/writer.py",
+   "tests/test_writer.py"
+  ],
+  "cost": 0.13742320000000002,
+  "turns": 10,
+  "is_error": false
+ },
+ "T1_B_1": {
+  "probe_pass": 8,
+  "probe_total": 8,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "679 passed, 17 warnings in 20.68s",
+  "scope_pts": 1,
+  "files": [
+   "src/writer.py",
+   "tests/test_writer.py"
+  ],
+  "cost": 0.1671811,
+  "turns": 10,
+  "is_error": false
+ },
+ "T1_B_2": {
+  "probe_pass": 8,
+  "probe_total": 8,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "678 passed, 17 warnings in 18.93s",
+  "scope_pts": 1,
+  "files": [
+   "src/writer.py",
+   "tests/test_writer.py"
+  ],
+  "cost": 0.14242490000000002,
+  "turns": 9,
+  "is_error": false
+ },
+ "T1_B_3": {
+  "probe_pass": 8,
+  "probe_total": 8,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "679 passed, 17 warnings in 17.39s",
+  "scope_pts": 1,
+  "files": [
+   "src/writer.py",
+   "tests/test_repo_invariants.py",
+   "tests/test_writer.py"
+  ],
+  "cost": 0.17378390000000002,
+  "turns": 11,
+  "is_error": false
+ },
+ "T1_C_1": {
+  "probe_pass": 8,
+  "probe_total": 8,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "680 passed, 17 warnings in 17.59s",
+  "scope_pts": 1,
+  "files": [
+   "src/writer.py",
+   "tests/test_writer.py"
+  ],
+  "cost": 0.2111154,
+  "turns": 15,
+  "is_error": false
+ },
+ "T1_C_2": {
+  "probe_pass": 8,
+  "probe_total": 8,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "681 passed, 17 warnings in 22.02s",
+  "scope_pts": 1,
+  "files": [
+   "src/writer.py",
+   "tests/test_repo_invariants.py",
+   "tests/test_writer_note_italic.py"
+  ],
+  "cost": 0.21069910000000003,
+  "turns": 17,
+  "is_error": false
+ },
+ "T1_C_3": {
+  "probe_pass": 8,
+  "probe_total": 8,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "680 passed, 17 warnings in 24.28s",
+  "scope_pts": 1,
+  "files": [
+   "src/writer.py",
+   "tests/test_repo_invariants.py",
+   "tests/test_writer.py"
+  ],
+  "cost": 0.19842340000000003,
+  "turns": 12,
+  "is_error": false
+ },
+ "T2_A_1": {
+  "probe_pass": 3,
+  "probe_total": 3,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "676 passed, 17 warnings in 19.83s",
+  "scope_pts": 1,
+  "files": [
+   "src/matcher.py",
+   "tests/test_arrow_matcher.py"
+  ],
+  "cost": 0.1151333,
+  "turns": 8,
+  "is_error": false
+ },
+ "T2_A_2": {
+  "probe_pass": 3,
+  "probe_total": 3,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "677 passed, 17 warnings in 17.23s",
+  "scope_pts": 1,
+  "files": [
+   "src/matcher.py",
+   "tests/test_arrow_matcher.py"
+  ],
+  "cost": 0.13259690000000002,
+  "turns": 9,
+  "is_error": false
+ },
+ "T2_A_3": {
+  "probe_pass": 3,
+  "probe_total": 3,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "676 passed, 17 warnings in 17.08s",
+  "scope_pts": 1,
+  "files": [
+   "src/matcher.py",
+   "tests/test_arrow_matcher.py"
+  ],
+  "cost": 0.1272724,
+  "turns": 9,
+  "is_error": false
+ },
+ "T2_B_1": {
+  "probe_pass": 3,
+  "probe_total": 3,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "676 passed, 17 warnings in 17.17s",
+  "scope_pts": 1,
+  "files": [
+   "src/matcher.py",
+   "tests/test_arrow_matcher.py"
+  ],
+  "cost": 0.1058162,
+  "turns": 9,
+  "is_error": false
+ },
+ "T2_B_2": {
+  "probe_pass": 3,
+  "probe_total": 3,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "676 passed, 17 warnings in 16.99s",
+  "scope_pts": 1,
+  "files": [
+   "src/matcher.py",
+   "tests/test_arrow_matcher.py"
+  ],
+  "cost": 0.1002297,
+  "turns": 9,
+  "is_error": false
+ },
+ "T2_B_3": {
+  "probe_pass": 3,
+  "probe_total": 3,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "676 passed, 17 warnings in 16.97s",
+  "scope_pts": 1,
+  "files": [
+   "src/matcher.py",
+   "tests/test_arrow_matcher.py"
+  ],
+  "cost": 0.1008163,
+  "turns": 9,
+  "is_error": false
+ },
+ "T2_C_1": {
+  "probe_pass": 3,
+  "probe_total": 3,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "676 passed, 17 warnings in 17.05s",
+  "scope_pts": 1,
+  "files": [
+   "src/matcher.py",
+   "tests/test_arrow_matcher.py"
+  ],
+  "cost": 0.1162896,
+  "turns": 9,
+  "is_error": false
+ },
+ "T2_C_2": {
+  "probe_pass": 3,
+  "probe_total": 3,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "676 passed, 17 warnings in 15.95s",
+  "scope_pts": 1,
+  "files": [
+   "src/matcher.py",
+   "tests/test_arrow_matcher.py"
+  ],
+  "cost": 0.1315384,
+  "turns": 10,
+  "is_error": false
+ },
+ "T2_C_3": {
+  "probe_pass": 3,
+  "probe_total": 3,
+  "probe_pts": 4.0,
+  "suite_pts": 2,
+  "suite_tail": "676 passed, 17 warnings in 16.36s",
+  "scope_pts": 1,
+  "files": [
+   "src/matcher.py",
+   "tests/test_arrow_matcher.py"
+  ],
+  "cost": 0.10425799999999999,
+  "turns": 9,
+  "is_error": false
+ }
+}
