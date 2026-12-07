@@ -18,7 +18,9 @@ Tracked files that agents load or are pointed at, before this change:
 
 Skills, cursor rules and the `.agents/` and `.pi/` folders: none exist in the repo.
 
-Untracked or gitignored local text, which only agents in this working copy see. **Reported, not deleted** (deleting would be permanent; your call): GEMINI.md 653 B (a duplicate of the taste block, now redundant with AGENTS.md); DESIGN.md 17 KB; INSTRUCTION.md 11 KB; PRD 48 KB; docs/unknowns 1.6 MB; docs/wayfinder 690 KB; untracked docs/superpowers 150 KB; graphify-out/GRAPH_REPORT.md 45 KB.
+GEMINI.md (653 B, tracked since `9890eb5`) was a third copy of the taste block. It is now `@AGENTS.md`.
+
+Gitignored local text, which only agents in this working copy see. **Reported, not deleted** (deleting would be permanent; your call): DESIGN.md 17 KB; INSTRUCTION.md 11 KB; PRD 48 KB; docs/unknowns 1.6 MB; docs/wayfinder 690 KB; untracked docs/superpowers 150 KB; graphify-out/GRAPH_REPORT.md 45 KB.
 
 ## 2. Converted to checks (commit `7518c95`)
 
@@ -50,6 +52,7 @@ Untracked or gitignored local text, which only agents in this working copy see. 
 
 ## 6. Limits
 
+- **Deviation from the pre-registration:** GEMINI.md and `taste/nothing-playground` were already tracked in the eval base (`9890eb5`), so they were present in B and C as well as in A. Claude Code does not auto-load GEMINI.md, and no run in any condition opened either file (§4), so the measured contrast does not change.
 - One model (Sonnet 5.5) and n=3. The automated checks hit a ceiling on both tasks, so this shows the text was *not needed for these tasks*. It does not show the text is never useful.
 - The UI-taste pointer, graphify and the Copilot reviewer were not exercised. They were handled by the pre-registered pointer rule.
 - Text sizes in the pre-registration (≈1.6 KB / 0.3 KB) were estimates. The actual sizes are 1,337 B / 217 B.
