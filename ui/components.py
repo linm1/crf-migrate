@@ -123,8 +123,8 @@ def render_page_navigator_inline(total_pages: int, key: str) -> int:
 
     with label_col:
         st.markdown(
-            f'<span style="font-family:\'Aeonik Mono\', ui-monospace, monospace;font-size:13px;'
-            f'color:#818181;white-space:nowrap;">/ {total_pages}</span>',
+            f'<span style="font-size:13px;'
+            f'color:var(--taste-ink-soft);white-space:nowrap;">/ {total_pages}</span>',
             unsafe_allow_html=True,
         )
 
@@ -204,7 +204,6 @@ def render_page_navigator_windowed(total_pages: int, key: str) -> int:
             min-height: 32px !important;
             padding: 0 4px !important;
             font-size: 13px !important;
-            font-family: 'Aeonik Mono', ui-monospace, monospace !important;
             font-weight: 400 !important;
             margin: 0 !important;
             line-height: 32px !important;
@@ -222,9 +221,8 @@ def render_page_navigator_windowed(total_pages: int, key: str) -> int:
         }}
         /* Active page button: dark fill — target by Streamlit key class directly */
         .st-key-{key}_pg{current} button {{
-            background: #383838 !important;
-            color: #FFFFFF !important;
-            border: 2px solid #383838 !important;
+            background: var(--taste-ink) !important;
+            color: var(--taste-ground) !important;
             font-weight: 400 !important;
         }}
         </style>""",
@@ -466,12 +464,12 @@ def render_annotation_row(
     row_html = f"""
     <div style="
         display:flex; align-items:center; gap:12px;
-        background:#FFFFFF;
-        border:2px solid #000000;
+        background:var(--taste-raised);
+        border:1px solid var(--taste-line-strong);
         padding:0 16px;
         height:64px;
         margin-bottom:8px;
-        border-radius:2px;
+        border-radius:8px;
     ">
         <div style="
             min-width:36px; height:22px;
@@ -481,10 +479,10 @@ def render_annotation_row(
             color:{chip_text};
         ">{domain_label}</div>
         <div style="flex:1; overflow:hidden;">
-            <div style="font-family:'Aeonik Mono', ui-monospace, monospace;font-size:13px;font-weight:600;
-                        color:#383838;white-space:nowrap;overflow:hidden;
+            <div style="font-size:13px;font-weight:600;
+                        color:var(--taste-ink);white-space:nowrap;overflow:hidden;
                         text-overflow:ellipsis;">{title}</div>
-            <div style="font-family:'Aeonik Mono', ui-monospace, monospace;font-size:11px;color:#818181;
+            <div style="font-size:11px;color:var(--taste-ink-soft);
                         white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
                         margin-top:2px;">{subtitle}</div>
         </div>
@@ -508,9 +506,9 @@ def render_confidence_badge(confidence: float) -> None:
     fill_width = int(confidence * 64)
     st.markdown(
         f'<span style="display:inline-flex;flex-direction:column;align-items:center;gap:3px;vertical-align:middle">'
-        f'<span style="font-size:11px;font-weight:700;color:#383838">{confidence:.0%}</span>'
-        f'<span style="display:inline-block;width:64px;height:6px;background:#f4efea">'
-        f'<span style="display:block;width:{fill_width}px;height:6px;background:#383838"></span>'
+        f'<span style="font-size:11px;font-weight:700;color:var(--taste-ink)">{confidence:.0%}</span>'
+        f'<span style="display:inline-block;width:64px;height:6px;background:var(--taste-line-strong)">'
+        f'<span style="display:block;width:{fill_width}px;height:6px;background:var(--taste-ink)"></span>'
         f'</span>'
         f'</span>',
         unsafe_allow_html=True,

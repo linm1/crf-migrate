@@ -16,55 +16,8 @@ def _inject_page_css() -> None:
     st.markdown(
         """
         <style>
-        /* Phase 4 Generate button — matches global .stButton style */
-        .st-key-p4_generate_btn button {
-            background: transparent !important;
-            font-size: 14px !important;
-            font-family: ui-monospace, Consolas, monospace !important;
-            font-weight: 400 !important;
-            text-transform: uppercase !important;
-            letter-spacing: 0.5px !important;
-            height: 38px !important;
-            border-radius: 0px !important;
-        }
-        .st-key-p4_generate_btn button p {
-            font-family: ui-monospace, Consolas, monospace !important;
-            font-weight: 400 !important;
-            font-size: 14px !important;
-            letter-spacing: 0.5px !important;
-            text-transform: uppercase !important;
-        }
-        /* Phase 4 Download PDF button — matches topbar button style (same as p1/p2/p3 export) */
-        .st-key-p4_download_btn button {
-            border: 2px solid #383838 !important;
-            box-shadow: 3px 3px 0 #38383820 !important;
-            transition: transform 0.15s ease, box-shadow 0.15s ease !important;
-            font-family: ui-monospace, Consolas, monospace !important;
-            font-size: 14px !important;
-            font-weight: 400 !important;
-            text-transform: uppercase !important;
-            letter-spacing: 0.5px !important;
-            background: transparent !important;
-            color: #383838 !important;
-            width: 100% !important;
-            border-radius: 0px !important;
-            padding: 0.25rem 0.75rem !important;
-            height: 38px !important;
-        }
-        .st-key-p4_download_btn button:hover {
-            background: #383838 !important;
-            color: #FFFFFF !important;
-            transform: translate(-1px, -1px) !important;
-            box-shadow: 3px 3px 0 #38383840 !important;
-        }
-        /* Normalize <p> inside download button markdown container */
-        .st-key-p4_download_btn button p {
-            font-family: ui-monospace, Consolas, monospace !important;
-            font-weight: 400 !important;
-            font-size: 14px !important;
-            letter-spacing: 0.5px !important;
-            text-transform: uppercase !important;
-        }
+        /* Phase 4 action buttons: full width; look comes from ui/theme.py */
+        .st-key-p4_download_btn button { width: 100% !important; }
         </style>
         """,
         unsafe_allow_html=True,

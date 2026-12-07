@@ -30,12 +30,12 @@ _HIGH_CONFIDENCE_THRESHOLD: float = 0.9
 
 # Phase 2-style card typography (mirrors ui/phase2_review.py)
 _LABEL_STYLE = (
-    "font-family:'Aeonik Mono', ui-monospace, monospace;font-size:11px;font-weight:600;"
-    "color:#818181;text-transform:uppercase;letter-spacing:0.5px;margin:0 0 4px 0;"
+    "font-size:11px;font-weight:600;"
+    "color:var(--taste-ink-soft);text-transform:uppercase;margin:0 0 4px 0;"
 )
 _NUMBER_STYLE = (
-    "font-family:'Aeonik Mono', ui-monospace, monospace;font-size:32px;font-weight:700;"
-    "color:#383838;line-height:1.1;margin:0 0 16px 0;"
+    "font-size:32px;font-weight:700;"
+    "color:var(--taste-ink);line-height:1.1;margin:0 0 16px 0;"
 )
 
 # (bg, border, text) — mirrors render_match_type_badge() in ui/components.py
@@ -138,46 +138,32 @@ def _inject_page_css() -> None:
             justify-content: space-between;
         }
         /* ── Phase 3 topbar ── */
-        .st-key-p3_run_btn button {
-            background-color: #6fc2ff !important;
-            border: 2px solid #383838 !important;
-            border-radius: 2px !important;
-            color: #383838 !important;
-            font-family: 'Aeonik Mono', ui-monospace, monospace !important;
-            font-weight: 400 !important;
-            font-size: 16px !important;
-            text-transform: uppercase !important;
-        }
+        .st-key-p3_run_btn button { font-size: 16px !important; }
 /* ── Stat cards ── */
         .p3-stat-card {
-            background: #FFFFFF;
-            border: 2px solid #000000;
+            background: var(--taste-raised);
+            border: 1px solid var(--taste-line-strong);
+            border-radius: var(--taste-radius);
             padding: 16px 20px;
             display: flex;
             flex-direction: column;
             gap: 2px;
         }
-        .p3-stat-num  { font-size: 24px; font-weight: 700; color: #383838; }
-        .p3-stat-lbl  { font-size: 11px; color: #818181; }
+        .p3-stat-num  { font-size: 24px; font-weight: 700; color: var(--taste-ink); }
+        .p3-stat-lbl  { font-size: 11px; color: var(--taste-ink-soft); }
         /* ── Batch approve button ── */
         .st-key-p3_batch_approve button {
-            background-color: #f4efea !important;
-            border: 2px solid #383838 !important;
-            border-radius: 2px !important;
-            color: #383838 !important;
-            font-family: 'Aeonik Mono', ui-monospace, monospace !important;
             font-size: 12px !important;
-            font-weight: 400 !important;
-            text-transform: uppercase !important;
             padding: 2px 12px !important;
             height: 30px !important;
         }
         /* ── Match row cards — applied via container key ── */
         [class*="st-key-row_"] > div:first-child {
-            border: 2px solid #000000;
+            border: 1px solid var(--taste-line-strong);
+            border-radius: 8px;
             padding: 4px 16px 4px 8px;
             margin-bottom: 4px;
-            background: #FFFFFF;
+            background: var(--taste-raised);
         }
         /* Vertically center all columns inside match rows */
         [class*="st-key-row_"] > div:first-child [data-testid="stHorizontalBlock"] {
@@ -186,41 +172,27 @@ def _inject_page_css() -> None:
         /* Repair state: amber border */
         [class*="st-key-row_repair_"] > div:first-child {
             border: 2px solid #F59E0B !important;
-            background: #FFFBEF !important;
+            background: var(--taste-tile) !important;
         }
-        /* Manual state: teal border */
+        /* Manual state: ink border */
         [class*="st-key-row_manual_"] > div:first-child {
-            border: 2px solid #000000 !important;
-            background: #F0FAFA !important;
+            border: 2px solid var(--taste-ink) !important;
+            background: var(--taste-tile) !important;
         }
         /* Domain badge */
         .p3-domain-badge {
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            border: 2px solid #000000;
-            background: #FFFFFF;
+            border: 1px solid var(--taste-line-strong);
+            background: var(--taste-raised);
             width: 36px;
             height: 22px;
             font-size: 11px;
             font-weight: 700;
-            color: #262730;
+            color: var(--taste-ink);
         }
-        /* ── Re-pair confirm button: primary CTA style ── */
-        [class*="st-key-p3_confirm_repair_"] button {
-            background-color: #6fc2ff !important;
-            border: 2px solid #383838 !important;
-            border-radius: 2px !important;
-            color: #383838 !important;
-            font-family: 'Aeonik Mono', ui-monospace, monospace !important;
-            font-weight: 400 !important;
-            font-size: 14px !important;
-            text-transform: uppercase !important;
-        }
-        [class*="st-key-p3_confirm_repair_"] button:disabled {
-            background-color: #f4efea !important;
-            border-color: #383838 !important;
-        }
+        /* Re-pair confirm button: look comes from the theme (primary pill) */
         /* ── Match type multiselect tag colors ── */
         [data-baseweb="tag"]:has(span[title="exact"])         { background: #cce5ff !important; color: #004085 !important; }
         [data-baseweb="tag"]:has(span[title="fuzzy"])         { background: #e2d9f3 !important; color: #3d1a78 !important; }
@@ -234,7 +206,7 @@ def _inject_page_css() -> None:
         .st-key-p3_action_card,
         .st-key-p3_rate_card,
         .st-key-p3_bytype_card {
-            background: #FFFFFF !important;
+            background: var(--taste-raised) !important;
         }
         /* ── Vertical centering: all columns inside match rows ── */
         [class*="st-key-row_"] > div:first-child [data-testid="stHorizontalBlock"] {
@@ -249,33 +221,17 @@ def _inject_page_css() -> None:
             padding: 0 !important;
             font-size: 13px !important;
             font-weight: 700 !important;
-            border-radius: 0 !important;
             display: flex !important;
             align-items: center !important;
             justify-content: center !important;
-            transition: background-color 0.15s, color 0.15s !important;
-        }
-        [class*="st-key-p3_approve_"] button:hover {
-            background-color: #383838 !important;
-            color: #FFFFFF !important;
-            border-color: #383838 !important;
         }
         /* ── ↺ re-pair open button on approved/re-pairing rows ── */
         """
         + _P3_REPAIR_ICON_CSS
         + """
         [class*="st-key-p3_repairopen_"] button {
-            border-radius: 2px !important;
-            border: 2px solid #383838 !important;
-            background: #f4efea !important;
-            color: #818181 !important;
+            color: var(--taste-ink-soft) !important;
             font-weight: 700 !important;
-            transition: background-color 0.15s, color 0.15s !important;
-        }
-        [class*="st-key-p3_repairopen_"] button:hover {
-            background-color: #383838 !important;
-            color: #FFFFFF !important;
-            border-color: #383838 !important;
         }
 
         /* ── Re-pairing row: amber, cursor pointer ── */
@@ -313,17 +269,17 @@ def _inject_page_css() -> None:
 
         /* ── Field pick card button — unselected ── */
         [class*="st-key-p3_pick_"] button {
-            background: #FAFAFA !important;
-            border: 2px solid #000000 !important;
+            background: var(--taste-raised) !important;
+            border: 1px solid var(--taste-line-strong) !important;
             text-align: left !important;
             padding: 6px 10px !important;
             font-size: 12px !important;
             font-weight: 600 !important;
             height: auto !important;
             min-height: 36px !important;
-            border-radius: 0 !important;
+            border-radius: 8px !important;
             margin: 2px 0 !important;
-            color: #383838 !important;
+            color: var(--taste-ink) !important;
         }
         [class*="st-key-p3_pick_"] button p,
         [class*="st-key-p3_picksel_"] button p {
@@ -342,7 +298,7 @@ def _inject_page_css() -> None:
         /* italic meta line (3rd line) rendered as <em> — make it gray, 2pt smaller */
         [class*="st-key-p3_pick_"] button em,
         [class*="st-key-p3_picksel_"] button em {
-            color: #818181 !important;
+            color: var(--taste-ink-soft) !important;
             font-style: italic !important;
             font-weight: 400 !important;
             font-size: 10px !important;
@@ -356,29 +312,28 @@ def _inject_page_css() -> None:
         }
         [class*="st-key-p3_pick_"] button:hover {
             border-color: #F59E0B !important;
-            background: #FFFDF5 !important;
-            color: #383838 !important;
+            background: var(--taste-hov) !important;
+            color: var(--taste-ink) !important;
         }
         [class*="st-key-p3_picksel_"] button:hover {
             border-color: #F59E0B !important;
-            background: #FFF9E6 !important;
-            color: #383838 !important;
+            background: var(--taste-hov) !important;
+            color: var(--taste-ink) !important;
         }
 
         /* ── Field pick card button — selected (amber) ── */
         [class*="st-key-p3_picksel_"] button {
-            background: #FFF9E6 !important;
+            background: var(--taste-tile) !important;
             border: 2px solid #F59E0B !important;
             text-align: left !important;
             padding: 6px 10px !important;
             font-size: 12px !important;
             font-weight: 600 !important;
-            box-shadow: none !important;
             height: auto !important;
             min-height: 36px !important;
-            border-radius: 0 !important;
+            border-radius: 8px !important;
             margin: 2px 0 !important;
-            color: #383838 !important;
+            color: var(--taste-ink) !important;
         }
 
         /* ── Skip drawer button: same 12px/700 weight as CSV toolbar ── */
@@ -485,10 +440,10 @@ def _render_action_card(
         st.markdown(
             f'<div style="{_LABEL_STYLE}">Source aCRF</div>'
             f'<div style="font-family:\'Aeonik Mono\', ui-monospace, monospace;font-size:13px;font-weight:600;'
-            f'color:#383838;margin:0 0 12px 0;word-break:break-all;">{source_name}</div>'
+            f'color:var(--taste-ink);margin:0 0 12px 0;word-break:break-all;">{source_name}</div>'
             f'<div style="{_LABEL_STYLE}">Target CRF</div>'
             f'<div style="font-family:\'Aeonik Mono\', ui-monospace, monospace;font-size:13px;font-weight:600;'
-            f'color:#383838;margin:0 0 0 0;word-break:break-all;">{target_name}</div>',
+            f'color:var(--taste-ink);margin:0 0 0 0;word-break:break-all;">{target_name}</div>',
             unsafe_allow_html=True,
         )
         st.markdown('<div style="margin-top:32px;"></div>', unsafe_allow_html=True)
@@ -550,7 +505,7 @@ def _render_rate_card(matches: list[MatchRecord]) -> None:
             f'<div style="{_NUMBER_STYLE}">{pct}%</div>'
             f'<div style="{_LABEL_STYLE}">Exact Matches</div>'
             f'<div style="font-family:\'Aeonik Mono\', ui-monospace, monospace;font-size:24px;font-weight:700;'
-            f'color:#383838;line-height:1.1;margin:0;">{exact_count}</div>',
+            f'color:var(--taste-ink);line-height:1.1;margin:0;">{exact_count}</div>',
             unsafe_allow_html=True,
         )
 
@@ -571,7 +526,7 @@ def _render_bytype_card_p3(matches: list[MatchRecord]) -> None:
             f'padding:3px 0;font-family:\'Aeonik Mono\', ui-monospace, monospace;font-size:12px;">'
             f'<span style="background:{bg};color:{text};padding:1px 7px;font-weight:600;'
             f'border:2px solid {border};">{mt}</span>'
-            f'<strong style="color:#383838;">{count}</strong>'
+            f'<strong style="color:var(--taste-ink);">{count}</strong>'
             f'</div>'
         )
 
@@ -594,7 +549,7 @@ def _render_cards(
     _render_topbar_p3(matches, session)
     _hdr = (
         "font-family:'Aeonik Mono', ui-monospace, monospace;font-size:12px;font-weight:700;"
-        "color:#383838;text-transform:uppercase;letter-spacing:0.5px;"
+        "color:var(--taste-ink);text-transform:uppercase;letter-spacing:0.5px;"
         "margin:0;padding:0;"
     )
     st.markdown(
@@ -757,7 +712,7 @@ def _render_match_rows(
 
                 with col1:
                     st.markdown(
-                        f'<span style="font-size:13px;font-weight:600;color:#383838">{annot_label}</span>',
+                        f'<span style="font-size:13px;font-weight:600;color:var(--taste-ink)">{annot_label}</span>',
                         unsafe_allow_html=True,
                     )
 
@@ -765,8 +720,8 @@ def _render_match_rows(
                     field_lbl = _field_display_label(field)
                     form_sub = "manually paired · rect recomputed" if m.match_type == "manual" else ""
                     st.markdown(
-                        f'<span style="font-size:13px;font-weight:600;color:#383838">{field_lbl}</span>'
-                        + (f'<br><span style="font-size:11px;color:#818181">{form_sub}</span>' if form_sub else ""),
+                        f'<span style="font-size:13px;font-weight:600;color:var(--taste-ink)">{field_lbl}</span>'
+                        + (f'<br><span style="font-size:11px;color:var(--taste-ink-soft)">{form_sub}</span>' if form_sub else ""),
                         unsafe_allow_html=True,
                     )
 
@@ -826,7 +781,7 @@ def _render_annotation_detail(
     """Left panel: annotation context card — simplified."""
     st.markdown(
         '<div style="font-family:\'Aeonik Mono\', ui-monospace, monospace;font-size:11px;font-weight:600;'
-        'color:#818181;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px;">'
+        'color:var(--taste-ink-soft);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px;">'
         'ANNOTATION</div>',
         unsafe_allow_html=True,
     )
@@ -885,7 +840,7 @@ def _render_drawer_field_picker(
     # Top suggestions
     st.markdown(
         '<div style="font-family:\'Aeonik Mono\', ui-monospace, monospace;font-size:11px;font-weight:600;'
-        'color:#818181;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">'
+        'color:var(--taste-ink-soft);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">'
         'TOP SUGGESTIONS</div>',
         unsafe_allow_html=True,
     )
@@ -897,7 +852,7 @@ def _render_drawer_field_picker(
     # Browse by Form
     st.markdown(
         '<div style="font-family:\'Aeonik Mono\', ui-monospace, monospace;font-size:11px;font-weight:600;'
-        'color:#818181;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">'
+        'color:var(--taste-ink-soft);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px;">'
         'BROWSE BY FORM</div>',
         unsafe_allow_html=True,
     )
