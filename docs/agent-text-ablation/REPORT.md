@@ -9,9 +9,9 @@ Tracked files that agents load or are pointed at, before this change:
 | File | Bytes | Loaded by | Claims → disposition |
 |---|---|---|---|
 | CLAUDE.md | 14,833 | Claude Code (auto) | ~45 claims. **Restates code** (phase table, 4 matcher passes/thresholds, style-mode behaviour, AND-rule semantics, project map, commands, licensing): deleted. **Stale/false**: "12 files, each ≤ ~800 lines" (13 files; matcher.py has 1,510 lines and extractor.py 890): deleted. **Mechanically enforceable**: now tests, see §2. **Judgment**: profile-vs-code, phase invalidation via `ui/components.py`, audit-log entries, `.model_copy`, the FreeText call order, visual PDF check, the Kofax known issue (#9). These were kept in condition B; B failed the prune rule, so they were deleted. |
-| AGENTS.md | 1,771 | Codex; Claude via `@` import | graphify usage (the PreToolUse hooks in `.claude/settings.json` and `.codex/hooks.json` already handle it): deleted. Design-taste block (a third copy of it): kept as a 2-line pointer. |
+| AGENTS.md | 1,771 | Codex; Claude via `@` import | graphify usage: cut to a 1-line pointer, per the pre-registered rule for unexercised text. The hooks don't cover `graphify update .`. Design-taste block (a third copy of it): kept as a 2-line pointer. |
 | ORCHESTRATOR.md | 13,955 | Nothing auto-loads it | Almost all of it restates code, and it is stale (`/home/user` path, "app.py 195 lines", "182 tests, 93%", a dead branch name, `arrow_geometry.py` missing). The "fragile areas" table is judgment, but every row duplicates code comments or is a bug best filed as an issue. Deleted. |
-| .github/agents/code-reviewer.agent.md | 7,511 | VS Code Copilot only | A generic reviewer persona with nothing repo-specific. Not exercised. Deleted. |
+| .github/agents/code-reviewer.agent.md | 7,511 | VS Code Copilot only | A generic reviewer persona with nothing repo-specific. Not exercised, and it can't usefully shrink to a pointer. Deleted; restore with `git checkout 9890eb5 -- .github/agents/code-reviewer.agent.md`. |
 | docs/superpowers/{plans,specs}/…session-resume*.md | 23,809 | Nothing | A plan and spec for a feature that has shipped, so they restate code. Deleted. |
 | README.md | 14,280 | Humans | Human documentation, not under test. Unchanged; note its coverage table is stale. |
 | .claude/settings.json, .codex/hooks.json | 810 | Hooks | Already mechanical. Kept. |
@@ -53,6 +53,7 @@ Gitignored local text, which only agents in this working copy see. **Reported, n
 ## 6. Limits
 
 - **Deviation from the pre-registration:** GEMINI.md and `taste/nothing-playground` were already tracked in the eval base (`9890eb5`), so they were present in B and C as well as in A. Claude Code does not auto-load GEMINI.md, and no run in any condition opened either file (§4), so the measured contrast does not change.
+- Neither task exercised what B uniquely carried: phase invalidation, audit-log entries, `.model_copy`, and the visual PDF check. Deleting it follows the registered rule, but this eval is not evidence that those rules are useless. If one of them starts getting broken, encode it as a test.
 - One model (Sonnet 5.5) and n=3. The automated checks hit a ceiling on both tasks, so this shows the text was *not needed for these tasks*. It does not show the text is never useful.
 - The UI-taste pointer, graphify and the Copilot reviewer were not exercised. They were handled by the pre-registered pointer rule.
 - Text sizes in the pre-registration (≈1.6 KB / 0.3 KB) were estimates. The actual sizes are 1,337 B / 217 B.
