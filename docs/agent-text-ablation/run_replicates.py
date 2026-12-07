@@ -14,6 +14,15 @@ BRANCH = {"A": "eval/base", "B": "eval/B", "C": "eval/C"}
 # Local gitignored agent-facing text (never tracked files: those come from the snapshot) that sits in the real working dir: condition A only.
 A_LOCAL = ["DESIGN.md", "INSTRUCTION.md", "PRD_CRF-Migrate_v1.1.md", "docs/superpowers", "docs/unknowns",
            "docs/wayfinder", "graphify-out/GRAPH_REPORT.md", "graphify-out/graph.json"]
+# Every path whose content differs between conditions: tracked text that B/C replace or remove, plus A_LOCAL.
+CONDITION_TEXT = ["CLAUDE.md", "AGENTS.md", "ORCHESTRATOR.md", ".github/agents", ".claude/settings.json",
+                  "docs/superpowers", *A_LOCAL]
+
+
+def is_condition_text(path: str) -> bool:
+    return any(path == p or path.startswith(p.rstrip("/") + "/") for p in CONDITION_TEXT)
+
+
 ALLOWED = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(*python.exe*)", "Bash(git diff*)", "Bash(git status*)",
            "Bash(ls*)", "Bash(cat*)", "Bash(grep*)", "Bash(find*)", "Bash(head*)", "Bash(sed -n*)", "Bash(wc*)"]
 

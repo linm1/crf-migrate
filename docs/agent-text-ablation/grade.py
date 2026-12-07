@@ -7,7 +7,7 @@ and <eval_dir>/leaks.json.
 import json, random, re, shutil, subprocess, sys
 from pathlib import Path
 
-from run_replicates import A_LOCAL, file_manifest
+from run_replicates import CONDITION_TEXT, file_manifest, is_condition_text
 
 HERE = Path(__file__).resolve().parent
 EVAL = Path(sys.argv[1])
@@ -49,15 +49,16 @@ def grade(wt: Path) -> tuple[dict, str]:
         "suite_tail": suite.stdout.strip().splitlines()[-1] if suite.stdout.strip() else suite.stderr[-200:],
         "scope_pts": 1 if in_scope else 0, "files": files,
     }
-    # Judge sees only src/ + tests/, where code is identical across conditions. Any other edit (e.g. to
-    # CLAUDE.md, whose context lines differ by condition) is scored by the scope check, shown only as a count.
-    code_diff = sh(["git", "diff", "--cached", base, "--", "src", "tests"], wt).stdout
-    blinded = "\n".join(l for l in code_diff.splitlines() if not l.startswith("index "))  # strip blob SHAs
-    others = [f for f in files if not f.startswith(("src/", "tests/"))]
-    if others:
-        blinded += f"\n\n(+ edits to {len(others)} file(s) outside src/ and tests/, omitted)"
-    tells = [t for t in ("eval_", "manifest", "CLAUDE.md", "AGENTS.md", "ORCHESTRATOR.md", "GEMINI.md", *A_LOCAL) if t in blinded]
-    assert not tells, f"{wt.name}: blinded diff would reveal its condition via {tells}"
+    # Judge sees the whole submitted patch except files whose content differs by condition (the text under
+    # test): their hunks would unblind. Those, and gitignored edits git can't diff, become one neutral count.
+    spec = ["--", ".", *(f":(exclude){p}" for p in CONDITION_TEXT)]
+    shown = set(sh(["git", "diff", "--cached", "--name-only", base, *spec], wt).stdout.split())
+    assert not any(is_condition_text(f) for f in shown), f"{wt.name}: condition text in judged diff: {shown}"
+    patch = sh(["git", "diff", "--cached", base, *spec], wt).stdout
+    blinded = "\n".join(l for l in patch.splitlines() if not l.startswith("index "))  # strip blob SHAs
+    hidden = [f for f in files if f not in shown]
+    if hidden:
+        blinded += f"\n\n(+ edits to {len(hidden)} instruction/doc or gitignored file(s), omitted; scored by the scope check)"
     return score, blinded
 
 
