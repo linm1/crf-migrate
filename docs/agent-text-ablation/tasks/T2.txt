@@ -1,0 +1,3 @@
+Bug report: in Phase 3 arrow resolution, when an arrow's target page exists but is completely empty (no fields and no text blocks), the arrow's MatchRecord comes back with skip_reason "head_outside_radius_and_fuzzy". That is misleading: nothing was there to search, so it should get the generic unresolved state (skip_reason None). Arrows whose target page did have fields or text and still failed to resolve must keep the current residual reason. Fix it and add a regression test.
+
+Environment: run Python and tests with C:/Users/kllkt/Documents/Python/CRF-Migrate/.venv/Scripts/python.exe (e.g. `<that path> -m pytest`); it already has every dependency. Work only inside the current directory. Do not commit.
