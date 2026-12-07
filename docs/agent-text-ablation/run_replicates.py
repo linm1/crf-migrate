@@ -2,7 +2,7 @@
 
 Usage: python run_replicates.py <eval_dir> [--only T1_A_1,...]
 """
-import random, shutil, subprocess, sys
+import hashlib, json, os, random, shutil, stat, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -18,6 +18,24 @@ ALLOWED = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(*python.exe*)", "Bash(
            "Bash(ls*)", "Bash(cat*)", "Bash(grep*)", "Bash(find*)", "Bash(head*)", "Bash(sed -n*)", "Bash(wc*)"]
 
 
+JUNK = {".git", "__pycache__", ".pytest_cache", ".coverage", ".eval_base_sha", ".eval_manifest.json"}
+
+
+def file_manifest(root: Path) -> dict[str, str]:
+    """sha256 of every file, gitignored ones included, so edits to ignored docs still count against scope."""
+    out = {}
+    for p in root.rglob("*"):
+        rel = p.relative_to(root)
+        if p.is_file() and not JUNK & set(rel.parts) and p.suffix != ".pyc":
+            out[rel.as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return out
+
+
+def _force_remove(func, path, _exc):
+    os.chmod(path, stat.S_IWRITE)  # git marks object files read-only; Windows refuses to delete them
+    func(path)
+
+
 def git(*a, cwd=REPO):
     return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -26,7 +44,7 @@ def setup(run_id: str) -> Path:
     task, cond, _ = run_id.split("_")
     wt = EVAL / "runs" / run_id
     if wt.exists():
-        shutil.rmtree(wt)
+        shutil.rmtree(wt, onexc=_force_remove) if sys.version_info >= (3, 12) else shutil.rmtree(wt, onerror=_force_remove)
     wt.mkdir(parents=True)
     # Standalone single-commit repo: no history, refs or parent for the agent to mine (a shared
     # worktree leaked the held-out fix via `git log`/`git show` in the first T2 round).
@@ -43,6 +61,7 @@ def setup(run_id: str) -> Path:
             elif src.exists():
                 shutil.copy2(src, dst)
     (wt / ".eval_base_sha").write_text(git("rev-parse", "HEAD", cwd=wt))
+    (wt / ".eval_manifest.json").write_text(json.dumps(file_manifest(wt)))
     return wt
 
 

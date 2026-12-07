@@ -7,6 +7,8 @@ and <eval_dir>/leaks.json.
 import json, random, re, shutil, subprocess, sys
 from pathlib import Path
 
+from run_replicates import file_manifest
+
 HERE = Path(__file__).resolve().parent
 EVAL = Path(sys.argv[1])
 PY = str(HERE.parents[1] / ".venv/Scripts/python.exe")
@@ -30,7 +32,9 @@ def grade(wt: Path) -> tuple[dict, str]:
     base = (wt / ".eval_base_sha").read_text().strip()
     sh(["git", "add", "-A", "--", ".", ":!.eval_base_sha"], wt)
     diff = sh(["git", "diff", "--cached", base, "--", ".", ":!.eval_base_sha"], wt).stdout
-    files = sh(["git", "diff", "--cached", "--name-only", base, "--", ".", ":!.eval_base_sha"], wt).stdout.split()
+    before = json.loads((wt / ".eval_manifest.json").read_text())
+    after = file_manifest(wt)  # taken before pytest runs, so test byproducts never count
+    files = sorted(f for f in before.keys() | after.keys() if before.get(f) != after.get(f))
     suite = sh([PY, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=", "--cov=src"], wt)
     probe_dst = wt / "tests" / PROBE[task]
     shutil.copy(HERE / "probes" / PROBE[task], probe_dst)
