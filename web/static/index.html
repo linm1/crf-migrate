@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRF·Migrate</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@500&family=Geist+Mono:wght@400;500&family=Instrument+Serif&display=swap">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <span class="mark" aria-label="CRF Migrate">CRF·MIGRATE</span>
+  <ol class="strip" id="strip" aria-label="Phase status"></ol>
+  <div class="prof">
+    <label for="profile">Profile</label>
+    <select id="profile" class="field"></select>
+  </div>
+</header>
+
+<main>
+  <section class="hero" aria-labelledby="hero-t">
+    <span class="plus" style="left:16px;top:16px"></span><span class="plus" style="left:calc(50% - 8px);top:16px"></span><span class="plus" style="right:16px;top:16px"></span>
+    <span class="plus" style="left:16px;bottom:16px"></span><span class="plus" style="left:calc(50% - 8px);bottom:16px"></span><span class="plus" style="right:16px;bottom:16px"></span>
+    <div class="hero-copy">
+      <h1 id="hero-t">Carry every annotation<br>onto the next form.</h1>
+      <p>Match a finished annotated CRF to a blank one, review the pairs, write the result.</p>
+    </div>
+    <canvas id="disc" class="disc" role="img" aria-label="Glyph disc: completed phases over matched percent"></canvas>
+  </section>
+
+  <section class="panel" id="setup" aria-labelledby="t-setup">
+    <header><span class="lab">01</span><h2 id="t-setup">Setup</h2><p>Pick a profile above, then add both PDFs. Uploads are kept in this session only.</p></header>
+    <div class="alert" id="err-setup" role="alert" hidden></div>
+    <div class="two">
+      <label class="drop" id="drop-source" for="file-source"><input type="file" id="file-source" accept="application/pdf,.pdf"><span class="lab">Source aCRF</span><span class="dn" id="name-source">Drop a PDF or click to choose</span></label>
+      <label class="drop" id="drop-target" for="file-target"><input type="file" id="file-target" accept="application/pdf,.pdf"><span class="lab">Target CRF</span><span class="dn" id="name-target">Drop a PDF or click to choose</span></label>
+    </div>
+  </section>
+
+  <section class="panel" id="extract" aria-labelledby="t-extract">
+    <header><span class="lab">02</span><h2 id="t-extract">Extract</h2><p>Read annotations from the source and fields from the target.</p></header>
+    <div class="alert" id="err-extract" role="alert" hidden></div>
+    <div class="two">
+      <div class="stack"><div id="counts1" class="counts"></div><button class="pill" id="run1" type="button"></button></div>
+      <div class="stack"><div id="counts2" class="counts"></div><button class="pill" id="run2" type="button"></button></div>
+    </div>
+    <div id="cats"></div>
+  </section>
+
+  <section class="panel" id="match" aria-labelledby="t-match">
+    <header><span class="lab">03</span><h2 id="t-match">Match</h2><p>Four passes pair each annotation with a target field. Approve the pairs you trust.</p></header>
+    <div class="alert" id="err-match" role="alert" hidden></div>
+    <div class="bar">
+      <div class="bar-l"><div id="sum3" class="counts"></div></div>
+      <div class="bar-r"><button class="pill" id="run3" type="button"></button></div>
+    </div>
+    <div id="review" hidden>
+      <div class="filters">
+        <div><span class="lab" id="lab-status">Status</span><div class="seg" id="f-status" role="group" aria-labelledby="lab-status"></div></div>
+        <div><label for="f-type">Match type</label><select id="f-type" class="field"></select></div>
+        <button class="pill ghost" id="approve-exact" type="button"></button>
+      </div>
+      <div class="table-wrap"><table id="mtable"><thead><tr><th>Annotation</th><th>Form</th><th>Field</th><th>Type</th><th class="r">Conf</th><th>Status</th><th>Review</th></tr></thead><tbody id="mbody"></tbody></table></div>
+      <p class="note" id="mnote"></p>
+      <div class="two pv-row">
+        <figure class="pv"><figcaption class="lab" id="cap-src">Source page</figcaption><div class="pv-box" id="pv-src"></div></figure>
+        <figure class="pv"><figcaption class="lab" id="cap-tgt">Target page</figcaption><div class="pv-box" id="pv-tgt"></div></figure>
+      </div>
+      <div class="assign" id="assign" hidden>
+        <div><label for="a-filter">Filter target fields</label><input id="a-filter" class="field" placeholder="label, form or page"></div>
+        <div><label for="a-field">Assign target field</label><select id="a-field" class="field"></select></div>
+        <button class="pill ghost" id="a-go" type="button"></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="output" aria-labelledby="t-out">
+    <header><span class="lab">04</span><h2 id="t-out">Output</h2><p>Write approved annotations onto the target PDF.</p></header>
+    <div class="alert" id="err-output" role="alert" hidden></div>
+    <div class="bar">
+      <div class="bar-l"><div id="qc" class="counts"></div></div>
+      <div class="bar-r" id="dl"><button class="pill" id="run4" type="button"></button></div>
+    </div>
+    <div id="out-prev" hidden>
+      <div class="pager"><button class="sq" id="o-prev" type="button" aria-label="Previous page"></button><span id="o-pos" class="lab"></span><button class="sq" id="o-next" type="button" aria-label="Next page"></button></div>
+      <div class="pv-box out" id="pv-out"></div>
+    </div>
+  </section>
+</main>
+<footer>CRF·MIGRATE · local session · 127.0.0.1</footer>
+<script src="/app.js"></script>
+</body>
+</html>
