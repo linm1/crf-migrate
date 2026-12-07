@@ -21,8 +21,8 @@
 
 <main>
   <section class="hero" aria-labelledby="hero-t">
-    <span class="plus" style="left:16px;top:16px"></span><span class="plus" style="left:calc(50% - 8px);top:16px"></span><span class="plus" style="right:16px;top:16px"></span>
-    <span class="plus" style="left:16px;bottom:16px"></span><span class="plus" style="left:calc(50% - 8px);bottom:16px"></span><span class="plus" style="right:16px;bottom:16px"></span>
+    <span class="plus" aria-hidden="true" style="left:16px;top:16px"></span><span class="plus" aria-hidden="true" style="left:calc(50% - 8px);top:16px"></span><span class="plus" aria-hidden="true" style="right:16px;top:16px"></span>
+    <span class="plus" aria-hidden="true" style="left:16px;bottom:16px"></span><span class="plus" aria-hidden="true" style="left:calc(50% - 8px);bottom:16px"></span><span class="plus" aria-hidden="true" style="right:16px;bottom:16px"></span>
     <div class="hero-copy">
       <h1 id="hero-t">Carry every annotation<br>onto the next form.</h1>
       <p>Match a finished annotated CRF to a blank one, review the pairs, write the result.</p>
@@ -62,7 +62,7 @@
         <div><label for="f-type">Match type</label><select id="f-type" class="field"></select></div>
         <button class="pill ghost" id="approve-exact" type="button"></button>
       </div>
-      <div class="table-wrap"><table id="mtable"><thead><tr><th>Annotation</th><th>Form</th><th>Field</th><th>Type</th><th class="r">Conf</th><th>Status</th><th>Review</th></tr></thead><tbody id="mbody"></tbody></table></div>
+      <div class="table-wrap"><table id="mtable"><thead><tr><th>Annotation</th><th>Form</th><th>Field</th><th class="c-type">Type</th><th class="r c-conf">Conf</th><th class="c-status">Status</th><th class="c-rev">Review</th></tr></thead><tbody id="mbody"></tbody></table></div>
       <p class="note" id="mnote"></p>
       <div class="two pv-row">
         <figure class="pv"><figcaption class="lab" id="cap-src">Source page</figcaption><div class="pv-box" id="pv-src"></div></figure>

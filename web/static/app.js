@@ -4,16 +4,16 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const DPI = 100, ROW_CAP = 200
 
 const ICON = {
-  go: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 8h12M9 3l5 5-5 5"/></svg>',
-  up: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M8 13V3M4 7l4-4 4 4M3 14h10"/></svg>',
-  down: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M8 3v10M4 9l4 4 4-4M3 2h10"/></svg>',
-  check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg>',
-  prev: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10 3L5 8l5 5"/></svg>',
-  next: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M6 3l5 5-5 5"/></svg>',
+  go: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true" focusable="false"><path d="M2 8h12M9 3l5 5-5 5"/></svg>',
+  up: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true" focusable="false"><path d="M8 13V3M4 7l4-4 4 4M3 14h10"/></svg>',
+  down: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true" focusable="false"><path d="M8 3v10M4 9l4 4 4-4M3 2h10"/></svg>',
+  check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true" focusable="false"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg>',
+  prev: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true" focusable="false"><path d="M10 3L5 8l5 5"/></svg>',
+  next: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true" focusable="false"><path d="M6 3l5 5-5 5"/></svg>',
 }
 const pill = (btn, label, icon, { go = false, busy = false, disabled = false } = {}) => {
   btn.className = 'pill ' + (go ? 'go' : 'ghost')
-  btn.innerHTML = `${esc(busy ? 'Working…' : label)}<span class="ic">${ICON[icon]}</span>`
+  btn.innerHTML = `${esc(busy ? 'Working…' : label)}<span class="ic" aria-hidden="true">${ICON[icon]}</span>`
   btn.disabled = disabled || busy
   btn.setAttribute('aria-busy', busy ? 'true' : 'false')
 }
@@ -21,10 +21,10 @@ const pill = (btn, label, icon, { go = false, busy = false, disabled = false } =
 // ---- glyph disc (13×13 matrix in a black disc), from the taste canvas ----
 const DIGITS = { 0: ['111', '101', '101', '101', '111'], 1: ['010', '110', '010', '010', '111'], 2: ['111', '001', '111', '100', '111'],
   3: ['111', '001', '111', '001', '111'], 4: ['101', '101', '111', '001', '001'], 5: ['111', '100', '111', '001', '111'],
-  6: ['111', '100', '111', '101', '111'], 7: ['111', '001', '010', '010', '010'], 8: ['111', '101', '111', '101', '111'], 9: ['111', '101', '111', '001', '111'] }
-const glyphDigits = (a, b) => {
+  6: ['111', '100', '111', '101', '111'], 7: ['111', '001', '010', '010', '010'], 8: ['111', '101', '111', '101', '111'], 9: ['111', '101', '111', '001', '111'], K: ['101', '101', '110', '101', '101'] }
+const glyphDigits = (a, b) => { // b may be 'OK' (O is drawn like 0)
   const on = new Set(), put = (d, r0, c0) => DIGITS[d].forEach((row, r) => [...row].forEach((v, c) => v === '1' && on.add((r0 + r) * 13 + c0 + c)))
-  const s = String(a).padStart(2, '0') + String(b).padStart(2, '0')
+  const s = String(a).padStart(2, '0') + String(b).replace('O', '0').padStart(2, '0')
   put(s[0], 1, 3); put(s[1], 1, 7); put(s[2], 7, 3); put(s[3], 7, 7)
   return on
 }
@@ -49,6 +49,7 @@ let sel = null          // selected annotation_id
 let fStatus = 'all', fType = 'all'
 let outPage = 1, outVer = 0
 let busy = ''           // name of the running phase button
+let docVer = 0, glyphOn = null
 
 async function api(path, { method = 'GET', body, raw } = {}) {
   const opt = { method }
@@ -75,7 +76,7 @@ const post = async (path, body) => { S = await api(path, { method: 'POST', body 
 
 // ---- render ----
 const PHASE_NAMES = ['Source', 'Target', 'Match', 'Output']
-const count = (k, v, sub) => `<div><span class="k">${esc(k)}</span><span class="num">${esc(v)}</span>${sub ? `<span class="v">${esc(sub)}</span>` : ''}</div>`
+const count = (k, v, sub) => `<div><span class="k">${esc(k)}</span>${v === '' ? '' : `<span class="num">${esc(v)}</span>`}${sub ? `<span class="v">${esc(sub)}</span>` : ''}</div>`
 
 function nextAction() {
   const ph = S.phases
@@ -91,15 +92,16 @@ function render() {
   if (!S) return
   const next = nextAction(), ph = S.phases
   // header
-  $('strip').innerHTML = PHASE_NAMES.map((n, i) => `<li data-s="${ph[i + 1]}"><i></i>${String(i + 1).padStart(2, '0')} ${n} · ${ph[i + 1]}</li>`).join('')
+  $('strip').innerHTML = PHASE_NAMES.map((n, i) => `<li data-s="${ph[i + 1]}" title="${n}: ${ph[i + 1]}" aria-label="${n}: ${ph[i + 1]}"><i aria-hidden="true"></i>${String(i + 1).padStart(2, '0')} ${n}</li>`).join('')
   const sel0 = $('profile')
   if (sel0.options.length !== S.profiles.length) sel0.innerHTML = S.profiles.map((p) => `<option>${esc(p)}</option>`).join('')
-  sel0.value = S.profile
+  sel0.value = S.profile; sel0.disabled = !!busy
   // disc: completed phases over matched percent
   const done = Object.values(ph).filter((v) => v === 'done').length
   const approved = S.summary.by_status.approved || 0
-  const pct = S.summary.total ? Math.min(99, Math.round(approved / S.summary.total * 100)) : 0
-  glyphDraw($('disc'), glyphDigits(done, pct))
+  const pct = S.summary.total ? Math.floor(approved / S.summary.total * 100) : 0  // floor: 100 only when truly all approved
+  glyphOn = glyphDigits(done, pct >= 100 ? 'OK' : pct)  // 2-digit glyph can't show 100
+  glyphDraw($('disc'), glyphOn)
   $('disc').setAttribute('aria-label', `${done} of 4 phases complete, ${pct} percent of matches approved`)
   // setup
   for (const d of ['source', 'target']) {
@@ -112,8 +114,8 @@ function render() {
   const c = S.counts
   $('counts1').innerHTML = count('Annotations', ph['1'] === 'done' ? c.annotations : '—') + count('Source fields', ph['1'] === 'done' ? c.source_fields : '—') + count('Arrows', ph['1'] === 'done' ? c.arrows : '—')
   $('counts2').innerHTML = count('Target fields', ph['2'] === 'done' ? c.fields : '—')
-  pill($('run1'), 'Extract source', 'go', { go: next === 1, busy: busy === 'run1', disabled: !S.uploads.source })
-  pill($('run2'), 'Extract target', 'go', { go: next === 2, busy: busy === 'run2', disabled: !S.uploads.target })
+  pill($('run1'), 'Extract source', 'go', { go: next === 1, busy: busy === 'run1', disabled: !S.uploads.source || (!!busy && busy !== 'run1') })
+  pill($('run2'), 'Extract target', 'go', { go: next === 2, busy: busy === 'run2', disabled: !S.uploads.target || (!!busy && busy !== 'run2') })
   const cats = Object.entries(c.categories).sort((a, b) => b[1] - a[1])
   $('cats').innerHTML = cats.length && ph['1'] === 'done'
     ? `<div class="table-wrap"><table><thead><tr><th>Category</th><th class="r">Annotations</th></tr></thead><tbody>${cats.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="r">${v}</td></tr>`).join('')}</tbody></table></div>` : ''
@@ -122,27 +124,29 @@ function render() {
   $('sum3').innerHTML = ph['3'] === 'done'
     ? count('Matches', sm.total) + count('Approved', bs.approved || 0) + count('Re-pairing', bs['re-pairing'] || 0) + count('Pending', bs.pending || 0)
       + count('By type', '', bt.map(([k, v]) => `${k} ${v}`).join(' · ')) : ''
-  pill($('run3'), ph['3'] === 'done' ? 'Re-run matching' : 'Run matching', 'go', { go: next === 3, busy: busy === 'run3', disabled: ph['1'] !== 'done' || ph['2'] !== 'done' })
+  pill($('run3'), ph['3'] === 'done' ? 'Re-run matching' : 'Run matching', 'go', { go: next === 3, busy: busy === 'run3', disabled: ph['1'] !== 'done' || ph['2'] !== 'done' || (!!busy && busy !== 'run3') })
   $('review').hidden = ph['3'] !== 'done'
   if (ph['3'] === 'done') renderReview()
   // output
   const approvedN = bs.approved || 0
-  pill($('run4'), ph['4'] === 'done' ? 'Regenerate output' : 'Generate output', 'go', { go: next === 4, busy: busy === 'run4', disabled: ph['3'] !== 'done' || !approvedN })
+  pill($('run4'), ph['4'] === 'done' ? 'Regenerate output' : 'Generate output', 'go', { go: next === 4, busy: busy === 'run4', disabled: ph['3'] !== 'done' || !approvedN || (!!busy && busy !== 'run4') })
   $('qc').innerHTML = S.qc ? qcSummary(S.qc) : (ph['4'] === 'stale' ? '<div><span class="k">Output</span><span class="v">Stale — matches changed. Generate again.</span></div>' : '')
   $('dl').querySelectorAll('a').forEach((a) => a.remove())
   if (S.has_output && S.qc) {
     $('dl').insertAdjacentHTML('afterbegin',
-      `<a class="pill ghost" href="/api/download?what=output" download>Download PDF<span class="ic">${ICON.down}</span></a>` +
-      `<a class="pill ghost" href="/api/download?what=qc" download>qc_report.json<span class="ic">${ICON.down}</span></a>`)
+      `<a class="pill go" href="/api/download?what=output" download>Download PDF<span class="ic" aria-hidden="true">${ICON.down}</span></a>` +
+      `<a class="pill ghost" href="/api/download?what=qc" download>Download QC JSON<span class="ic" aria-hidden="true">${ICON.down}</span></a>`)
   }
   renderOutput()
 }
 
-function qcSummary(qc) {
-  const parts = Object.entries(qc).slice(0, 8).map(([k, v]) => {
-    const val = Array.isArray(v) ? v.length : (v && typeof v === 'object') ? Object.keys(v).length : v
-    return count(k.replace(/_/g, ' '), val)
-  })
+function qcSummary(q) {
+  const n = (v) => Array.isArray(v) ? v.length : (v ?? 0)
+  const parts = [count('Written', n(q.written)), count('Skipped', n(q.skipped)), count('Unmatched', n(q.unmatched_annotation_ids)),
+    count('Re-pairing', n(q.re_pairing_annotation_ids)), count('Adjusted', n(q.placement_adjusted_ids))]
+  if (q.arrows_total) parts.push(count('Arrows', `${n(q.arrows_written)}/${q.arrows_total}`))
+  const bt = Object.entries(q.counts_by_match_type || {})
+  if (bt.length) parts.push(count('By type', '', bt.map(([k, v]) => `${k} ${v}`).join(' · ')))
   return parts.join('')
 }
 
@@ -150,6 +154,7 @@ function renderReview() {
   const types = [...new Set(M.matches.map((m) => m.match_type))]
   const ft = $('f-type')
   if (ft.dataset.k !== types.join('|')) { ft.innerHTML = ['all', ...types].map((t) => `<option>${esc(t)}</option>`).join(''); ft.dataset.k = types.join('|') }
+  if (fType !== 'all' && !types.includes(fType)) fType = 'all'
   ft.value = fType
   const statuses = ['all', 'pending', 'approved', 're-pairing']
   $('f-status').innerHTML = statuses.map((s) => `<button type="button" data-s="${s}" aria-pressed="${fStatus === s}">${s}</button>`).join('')
@@ -157,7 +162,7 @@ function renderReview() {
   pill($('approve-exact'), `Approve all exact (${pendingExact})`, 'check', { disabled: !pendingExact || !!busy })
   const rows = M.matches.filter((m) => (fStatus === 'all' || m.status === fStatus) && (fType === 'all' || m.match_type === fType))
   const shown = rows.slice(0, ROW_CAP)
-  $('mbody').innerHTML = shown.map((m) => `<tr data-id="${esc(m.annotation_id)}" class="${m.annotation_id === sel ? 'sel' : ''}">
+  $('mbody').innerHTML = shown.map((m) => `<tr data-id="${esc(m.annotation_id)}" tabindex="0" aria-selected="${m.annotation_id === sel}" class="${m.annotation_id === sel ? 'sel' : ''}">
     <td class="clip" title="${esc(m.text)}">${esc(m.text) || '—'}</td><td class="clip" title="${esc(m.form)}">${esc(m.form) || '—'}</td>
     <td class="clip" title="${esc(m.field_label)}">${esc(m.field_label) || '—'}</td>
     <td><span class="type ${m.match_type === 'exact' ? 'strong' : ''}">${esc(m.match_type)}</span></td><td class="r">${(m.confidence * 100).toFixed(0)}%</td>
@@ -169,10 +174,12 @@ function renderReview() {
   renderPreview()
 }
 
-function overlay(box, rect, page) {
+function overlay(box, rect) {
   const img = box.querySelector('img')
   if (!img || !rect) return
   const put = () => {
+    box.querySelectorAll('.ov').forEach((o) => o.remove())
+    if (!img.naturalWidth || !img.naturalHeight) return
     const ov = document.createElement('div'); ov.className = 'ov'
     const w = img.naturalWidth * 72 / DPI, h = img.naturalHeight * 72 / DPI
     ov.style.cssText = `left:${rect[0] / w * 100}%;top:${rect[1] / h * 100}%;width:${(rect[2] - rect[0]) / w * 100}%;height:${(rect[3] - rect[1]) / h * 100}%`
@@ -181,34 +188,38 @@ function overlay(box, rect, page) {
   img.complete ? put() : img.addEventListener('load', put, { once: true })
 }
 function showPage(box, doc, page, rect, ver = 0) {
+  const key = `${doc}|${page}|${ver}`
+  if (box.dataset.key === key && box.querySelector('img')) { overlay(box, rect); return }  // same image: only move the overlay
+  box.dataset.key = key
   box.innerHTML = ''
-  if (!page) { box.textContent = 'No page for this row.'; return }
+  if (!page) { box.textContent = 'No page for this row.'; delete box.dataset.key; return }
   const img = new Image()
   img.alt = `${doc} page ${page}`
   img.src = `/api/page.png?doc=${doc}&page=${page}&dpi=${DPI}&v=${ver}`
-  img.addEventListener('error', () => { box.textContent = 'Preview unavailable.' }, { once: true })
+  img.addEventListener('error', () => { box.textContent = 'Preview unavailable.'; delete box.dataset.key }, { once: true })
   box.appendChild(img)
-  overlay(box, rect, page)
+  overlay(box, rect)
 }
 function renderPreview() {
   const m = M.matches.find((x) => x.annotation_id === sel)
   $('assign').hidden = !m
   if (!m) {
     $('cap-src').textContent = 'Source page'; $('cap-tgt').textContent = 'Target page'
-    $('pv-src').textContent = $('pv-tgt').textContent = 'Select a row to preview.'
+    for (const b of [$('pv-src'), $('pv-tgt')]) { b.textContent = 'Select a row to preview.'; delete b.dataset.key }
     return
   }
   $('cap-src').textContent = `Source page ${m.source_page}`
   $('cap-tgt').textContent = m.target_page ? `Target page ${m.target_page}` : 'Target page — unmatched'
-  showPage($('pv-src'), 'source', m.source_page, m.source_rect)
-  showPage($('pv-tgt'), 'target', m.target_page, m.target_page ? m.target_rect : null)
+  showPage($('pv-src'), 'source', m.source_page, m.source_rect, docVer)
+  showPage($('pv-tgt'), 'target', m.target_page, m.target_page ? m.target_rect : null, docVer)
   pill($('a-go'), 'Assign field', 'check', { disabled: !!busy })
-  fillFields()
+  fillFields(m.field_id)
 }
-function fillFields() {
+function fillFields(current) {
   const q = $('a-filter').value.trim().toLowerCase()
   const opts = M.fields.filter((f) => !q || `${f.label} ${f.form} p${f.page}`.toLowerCase().includes(q)).slice(0, 300)
   $('a-field').innerHTML = opts.map((f) => `<option value="${esc(f.id)}">${esc(f.label)} · ${esc(f.form) || 'no form'} · p.${f.page}</option>`).join('') || '<option value="">No fields match</option>'
+  if (current && opts.some((f) => f.id === current)) $('a-field').value = current
 }
 function renderOutput() {
   const n = S.pages.output
@@ -238,10 +249,16 @@ $('f-type').onchange = (e) => { fType = e.target.value; render() }
 $('mbody').onclick = (e) => {
   const tr = e.target.closest('tr[data-id]'); if (!tr) return
   const id = tr.dataset.id, b = e.target.closest('button[data-act]')
-  if (b) return act('match', async () => { sel = id; await post('/api/matches/status', { annotation_id: id, status: b.dataset.act }) })
+  if (b && b.getAttribute('aria-pressed') !== 'true') return act('match', async () => { sel = id; await post('/api/matches/status', { annotation_id: id, status: b.dataset.act }) })
   sel = id; render()
 }
-$('a-filter').oninput = fillFields
+$('mbody').onkeydown = (e) => {
+  const tr = e.target.closest('tr[data-id]')
+  if (!tr || e.target !== tr || (e.key !== 'Enter' && e.key !== ' ')) return
+  e.preventDefault(); sel = tr.dataset.id; render()
+  $('mbody').querySelector(`tr[data-id="${CSS.escape(sel)}"]`)?.focus()
+}
+$('a-filter').oninput = () => fillFields(M.matches.find((x) => x.annotation_id === sel)?.field_id)
 $('a-go').onclick = () => act('match', async () => {
   const fid = $('a-field').value
   if (!sel || !fid) throw new Error('Choose a target field first.')
@@ -256,15 +273,15 @@ for (const d of ['source', 'target']) {
   const upload = (file) => act('setup', async () => {
     if (!file) return
     if (file.size > 100 * 1024 * 1024) throw new Error('File is larger than 100 MB.')
-    $('name-' + d).dataset.n = file.name
     S = await api('/api/upload?doc=' + d, { method: 'POST', raw: file })
-    M = { matches: [], fields: [] }; sel = null
+    $('name-' + d).dataset.n = file.name  // only once the server accepted it
+    M = { matches: [], fields: [] }; sel = null; docVer++
   })
-  input.onchange = () => upload(input.files[0])
+  input.onchange = () => { const f = input.files[0]; input.value = ''; upload(f) }  // reset so re-picking the same file fires again
   zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over') })
   zone.addEventListener('dragleave', () => zone.classList.remove('over'))
   zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('over'); upload(e.dataTransfer.files[0]) })
 }
-addEventListener('resize', () => S && render())
+addEventListener('resize', () => glyphOn && glyphDraw($('disc'), glyphOn))
 
 loadAll().then(render).catch((e) => setErr('setup', e.message))

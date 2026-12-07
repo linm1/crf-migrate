@@ -15,7 +15,8 @@ log = logging.getLogger("web.server")
 STATIC = (Path(__file__).resolve().parent / "static").resolve()
 HOST = "127.0.0.1"
 MAX_JSON = 1024 * 1024
-PHASE_RUNNERS = {"1": "run_phase1", "2": "run_phase2", "3": "run_phase3", "4": "run_phase4"}
+PHASES = {"1", "2", "3", "4"}
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -45,7 +46,9 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             raise ApiError(400, "Bad Content-Length.")
-        if n < 0 or n > limit:
+        if n < 0:
+            raise ApiError(400, "Bad Content-Length.")
+        if n > limit:
             raise ApiError(413, f"Body too large (max {limit // (1024 * 1024) or 1} MB).")
         return self.rfile.read(n)
 
@@ -58,8 +61,18 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "JSON object expected.")
         return data
 
+    def _check_origin(self) -> None:
+        """Refuse DNS-rebinding (foreign Host) and cross-site POSTs (foreign Origin)."""
+        port = self.server.server_address[1]
+        if (self.headers.get("Host") or "").partition(":")[0] not in LOCAL_HOSTS:
+            raise ApiError(403, "Forbidden host.")
+        origin = self.headers.get("Origin")
+        if self.command == "POST" and origin is not None and origin not in {f"http://{h}:{port}" for h in LOCAL_HOSTS}:
+            raise ApiError(403, "Forbidden origin.")
+
     def _guard(self, fn) -> None:
         try:
+            self._check_origin()
             fn()
         except ApiError as e:
             self._json({"ok": False, "error": e.message}, e.status)
@@ -106,10 +119,12 @@ class Handler(BaseHTTPRequestHandler):
                 st.save_upload(q.get("doc", ""), data)
                 return self._json(st.view())
         body = self._json_body()
+        if parts[:2] == ["api", "phase"] and len(parts) == 3 and parts[2] in PHASES:
+            st.run_phase(int(parts[2]))  # takes the state lock itself, only briefly
+            with st.lock:
+                return self._json(st.view())
         with st.lock:
-            if parts[:2] == ["api", "phase"] and len(parts) == 3 and parts[2] in PHASE_RUNNERS:
-                getattr(st, PHASE_RUNNERS[parts[2]])()
-            elif url.path == "/api/profile":
+            if url.path == "/api/profile":
                 st.set_profile(str(body.get("name", "")))
             elif url.path == "/api/matches/status":
                 st.set_status(str(body.get("annotation_id", "")), str(body.get("status", "")))
