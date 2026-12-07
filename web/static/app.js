@@ -62,11 +62,10 @@ async function api(path, { method = 'GET', body, raw } = {}) {
   return data
 }
 const setErr = (key, msg) => { const el = $('err-' + key); el.hidden = !msg; el.textContent = msg || '' }
-const act = async (key, fn) => {
-  setErr(key, '')
-  try { await fn() } catch (e) { setErr(key, e.message) }
-  busy = ''
-  render()
+const act = async (key, fn, name = 'x') => {
+  if (busy) return  // one request at a time: a 409 must not clear the running phase's state
+  busy = name; render(); setErr(key, '')
+  try { await fn() } catch (e) { setErr(key, e.message) } finally { busy = ''; render() }
 }
 async function loadAll() {
   S = await api('/api/state')
@@ -105,7 +104,7 @@ function render() {
   $('disc').setAttribute('aria-label', `${done} of 4 phases complete, ${pct} percent of matches approved`)
   // setup
   for (const d of ['source', 'target']) {
-    $('drop-' + d).classList.toggle('has', S.uploads[d])
+    $('drop-' + d).classList.toggle('has', S.uploads[d]); $('file-' + d).disabled = !!busy
     if (!S.uploads[d]) $('name-' + d).textContent = 'Drop a PDF or click to choose'
     else if (!$('name-' + d).dataset.n) $('name-' + d).textContent = `Uploaded · ${S.pages[d]} pages`
     else $('name-' + d).textContent = `${$('name-' + d).dataset.n} · ${S.pages[d]} pages`
@@ -167,7 +166,7 @@ function renderReview() {
     <td class="clip" title="${esc(m.field_label)}">${esc(m.field_label) || '—'}</td>
     <td><span class="type ${m.match_type === 'exact' ? 'strong' : ''}">${esc(m.match_type)}</span></td><td class="r">${(m.confidence * 100).toFixed(0)}%</td>
     <td><span class="chip ${m.status === 'approved' ? 'fill' : m.status === 're-pairing' ? 'dash' : ''}">${esc(m.status)}</span></td>
-    <td><div class="seg sm" role="group" aria-label="Review ${esc(m.text)}"><button type="button" data-act="approved" aria-pressed="${m.status === 'approved'}">Approve</button><button type="button" data-act="re-pairing" aria-pressed="${m.status === 're-pairing'}">Re-pair</button></div></td></tr>`).join('')
+    <td><div class="seg sm" role="group" aria-label="Review ${esc(m.text)}"><button type="button" data-act="approved" aria-pressed="${m.status === 'approved'}"${busy ? ' disabled' : ''}>Approve</button><button type="button" data-act="re-pairing" aria-pressed="${m.status === 're-pairing'}"${busy ? ' disabled' : ''}>Re-pair</button></div></td></tr>`).join('')
     || '<tr><td colspan="7" class="note">No matches for this filter.</td></tr>'
   $('mnote').textContent = rows.length > ROW_CAP ? `Showing the first ${ROW_CAP} of ${rows.length} rows — narrow the filters to see the rest.` : `${rows.length} row${rows.length === 1 ? '' : 's'}.`
   if (!M.matches.some((m) => m.annotation_id === sel)) sel = null
@@ -175,6 +174,7 @@ function renderReview() {
 }
 
 function overlay(box, rect) {
+  box.querySelectorAll('.ov').forEach((o) => o.remove())  // never leave a stale highlight
   const img = box.querySelector('img')
   if (!img || !rect) return
   const put = () => {
@@ -232,7 +232,7 @@ function renderOutput() {
 }
 
 // ---- events ----
-const runPhase = (n, key) => () => act(key, async () => { busy = 'run' + n; render(); await post('/api/phase/' + n); if (n === 4) { outVer = Date.now(); outPage = 1 } })
+const runPhase = (n, key) => () => act(key, async () => { await post('/api/phase/' + n); if (n === 4) { outVer = Date.now(); outPage = 1 } }, 'run' + n)
 $('run1').onclick = runPhase(1, 'extract')
 $('run2').onclick = runPhase(2, 'extract')
 $('run3').onclick = runPhase(3, 'match')
@@ -243,7 +243,7 @@ $('profile').onchange = (e) => act('setup', async () => {
   }
   await post('/api/profile', { name: e.target.value })
 })
-$('approve-exact').onclick = () => act('match', async () => { busy = 'x'; await post('/api/matches/approve_exact') })
+$('approve-exact').onclick = () => act('match', () => post('/api/matches/approve_exact'))
 $('f-status').onclick = (e) => { const b = e.target.closest('button'); if (b) { fStatus = b.dataset.s; render() } }
 $('f-type').onchange = (e) => { fType = e.target.value; render() }
 $('mbody').onclick = (e) => {
@@ -262,7 +262,7 @@ $('a-filter').oninput = () => fillFields(M.matches.find((x) => x.annotation_id =
 $('a-go').onclick = () => act('match', async () => {
   const fid = $('a-field').value
   if (!sel || !fid) throw new Error('Choose a target field first.')
-  busy = 'x'; await post('/api/matches/assign', { annotation_id: sel, field_id: fid })
+  await post('/api/matches/assign', { annotation_id: sel, field_id: fid })
 })
 $('o-prev').innerHTML = ICON.prev; $('o-next').innerHTML = ICON.next
 $('o-prev').onclick = () => { outPage--; renderOutput() }

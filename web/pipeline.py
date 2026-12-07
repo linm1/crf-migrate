@@ -268,7 +268,11 @@ class State:
 
         def commit(res):
             qc, arrow_matches = res
-            os.replace(tmp, out)
+            try:
+                os.replace(tmp, out)
+            except OSError:
+                tmp.unlink(missing_ok=True)
+                raise
             self.session.save_qc_report(qc)
             self.session.save_arrow_matches(arrow_matches)
             self.qc = qc
