@@ -32,7 +32,6 @@ def grade(wt: Path) -> tuple[dict, str]:
     meta = EVAL / "meta" / wt.name
     base = (meta / "base_sha").read_text().strip()
     sh(["git", "add", "-A"], wt)
-    diff = sh(["git", "diff", "--cached", base], wt).stdout
     before = json.loads((meta / "manifest.json").read_text())
     after = file_manifest(wt)  # taken before pytest runs, so test byproducts never count
     files = sorted(f for f in before.keys() | after.keys() if before.get(f) != after.get(f))
@@ -50,8 +49,14 @@ def grade(wt: Path) -> tuple[dict, str]:
         "suite_tail": suite.stdout.strip().splitlines()[-1] if suite.stdout.strip() else suite.stderr[-200:],
         "scope_pts": 1 if in_scope else 0, "files": files,
     }
-    blinded = "\n".join(l for l in diff.splitlines() if not l.startswith("index "))  # strip blob SHAs
-    tells = [t for t in ("eval_", "manifest", *A_LOCAL) if t in blinded]
+    # Judge sees only src/ + tests/, where code is identical across conditions. Any other edit (e.g. to
+    # CLAUDE.md, whose context lines differ by condition) is scored by the scope check, shown only as a count.
+    code_diff = sh(["git", "diff", "--cached", base, "--", "src", "tests"], wt).stdout
+    blinded = "\n".join(l for l in code_diff.splitlines() if not l.startswith("index "))  # strip blob SHAs
+    others = [f for f in files if not f.startswith(("src/", "tests/"))]
+    if others:
+        blinded += f"\n\n(+ edits to {len(others)} file(s) outside src/ and tests/, omitted)"
+    tells = [t for t in ("eval_", "manifest", "CLAUDE.md", "AGENTS.md", "ORCHESTRATOR.md", "GEMINI.md", *A_LOCAL) if t in blinded]
     assert not tells, f"{wt.name}: blinded diff would reveal its condition via {tells}"
     return score, blinded
 
