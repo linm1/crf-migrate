@@ -53,7 +53,8 @@ def grade(wt: Path) -> tuple[dict, str]:
     # test): their hunks would unblind. Those, and gitignored edits git can't diff, become one neutral count.
     spec = ["--", ".", *(f":(exclude){p}" for p in CONDITION_TEXT)]
     # --no-renames: a rename must list both paths, matching the manifest, or the old path looks "omitted".
-    shown = set(sh(["git", "diff", "--cached", "--no-renames", "--name-only", base, *spec], wt).stdout.split())
+    # -z: NUL-separated raw paths (no splitting on spaces, no C-quoting of unusual names).
+    shown = set(filter(None, sh(["git", "diff", "--cached", "--no-renames", "--name-only", "-z", base, *spec], wt).stdout.split("\0")))
     assert not any(is_condition_text(f) for f in shown), f"{wt.name}: condition text in judged diff: {shown}"
     patch = sh(["git", "diff", "--cached", "--no-renames", base, *spec], wt).stdout
     blinded = "\n".join(l for l in patch.splitlines() if not l.startswith("index "))  # strip blob SHAs
