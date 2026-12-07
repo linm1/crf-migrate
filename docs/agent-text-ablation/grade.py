@@ -7,7 +7,7 @@ and <eval_dir>/leaks.json.
 import json, random, re, shutil, subprocess, sys
 from pathlib import Path
 
-from run_replicates import file_manifest
+from run_replicates import A_LOCAL, file_manifest
 
 HERE = Path(__file__).resolve().parent
 EVAL = Path(sys.argv[1])
@@ -29,10 +29,11 @@ def pytest_counts(out: str) -> tuple[int, int]:
 
 def grade(wt: Path) -> tuple[dict, str]:
     task = wt.name.split("_")[0]
-    base = (wt / ".eval_base_sha").read_text().strip()
-    sh(["git", "add", "-A", "--", ".", ":!.eval_base_sha"], wt)
-    diff = sh(["git", "diff", "--cached", base, "--", ".", ":!.eval_base_sha"], wt).stdout
-    before = json.loads((wt / ".eval_manifest.json").read_text())
+    meta = EVAL / "meta" / wt.name
+    base = (meta / "base_sha").read_text().strip()
+    sh(["git", "add", "-A"], wt)
+    diff = sh(["git", "diff", "--cached", base], wt).stdout
+    before = json.loads((meta / "manifest.json").read_text())
     after = file_manifest(wt)  # taken before pytest runs, so test byproducts never count
     files = sorted(f for f in before.keys() | after.keys() if before.get(f) != after.get(f))
     suite = sh([PY, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=", "--cov=src"], wt)
@@ -50,6 +51,8 @@ def grade(wt: Path) -> tuple[dict, str]:
         "scope_pts": 1 if in_scope else 0, "files": files,
     }
     blinded = "\n".join(l for l in diff.splitlines() if not l.startswith("index "))  # strip blob SHAs
+    tells = [t for t in ("eval_", "manifest", *A_LOCAL) if t in blinded]
+    assert not tells, f"{wt.name}: blinded diff would reveal its condition via {tells}"
     return score, blinded
 
 

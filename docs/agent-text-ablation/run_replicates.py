@@ -18,7 +18,7 @@ ALLOWED = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(*python.exe*)", "Bash(
            "Bash(ls*)", "Bash(cat*)", "Bash(grep*)", "Bash(find*)", "Bash(head*)", "Bash(sed -n*)", "Bash(wc*)"]
 
 
-JUNK = {".git", "__pycache__", ".pytest_cache", ".coverage", ".eval_base_sha", ".eval_manifest.json"}
+JUNK = {".git", "__pycache__", ".pytest_cache", ".coverage"}
 
 
 def file_manifest(root: Path) -> dict[str, str]:
@@ -60,8 +60,11 @@ def setup(run_id: str) -> Path:
                 shutil.copytree(src, dst, ignore=shutil.ignore_patterns("source.png"), dirs_exist_ok=True)
             elif src.exists():
                 shutil.copy2(src, dst)
-    (wt / ".eval_base_sha").write_text(git("rev-parse", "HEAD", cwd=wt))
-    (wt / ".eval_manifest.json").write_text(json.dumps(file_manifest(wt)))
+    # Eval metadata lives outside the agent's repo: never readable by the agent, never in its diff.
+    meta = EVAL / "meta" / run_id
+    meta.mkdir(parents=True, exist_ok=True)
+    (meta / "base_sha").write_text(git("rev-parse", "HEAD", cwd=wt))
+    (meta / "manifest.json").write_text(json.dumps(file_manifest(wt)))
     return wt
 
 
