@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · Nothing Playground</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&family=Geist+Mono:wght@400;500&family=Instrument+Serif&display=swap">
+<style>
+  :root { --canvas: #e9e9ec; --canvas-ink: #6e6e73; }
+  :root {
+    --taste-ground: #f2f2f2;
+    --taste-tile: #e3e3e3;
+    --taste-raised: #ffffff;
+    --taste-ink: #1c1c1c;
+    --taste-ink-soft: #606060;
+    --taste-ink-faint: #777777;
+    --taste-line: #e3e3e3;
+    --taste-line-strong: #c8c8c8;
+    --taste-accent: #ffc700;
+    --taste-alert: #d71921;
+    --taste-serif: "Instrument Serif", Georgia, serif;
+    --taste-mono: "Geist Mono", ui-monospace, monospace;
+    --taste-dot: "Doto", "Geist Mono", monospace;
+    --taste-radius: 16px;
+    --taste-ease: cubic-bezier(.4, 0, .2, 1);
+    --taste-dots: radial-gradient(circle, rgb(200 200 200 / .4) .9px, transparent .9px) 0 0 / 14px 14px;
+  }
+</style>
+<script src="canvas.js"></script>
+<script>
+  // Glyph matrix: a 13×13 grid of rounded cells inside a black disc. Shared by several pieces.
+  const DIGITS = { 0:['111','101','101','101','111'], 1:['010','110','010','010','111'], 2:['111','001','111','100','111'],
+    3:['111','001','111','001','111'], 4:['101','101','111','001','001'], 5:['111','100','111','001','111'],
+    6:['111','100','111','101','111'], 7:['111','001','010','010','010'], 8:['111','101','111','101','111'], 9:['111','101','111','001','111'] }
+  window.glyphDigits = (a, b) => { // two 2-digit numbers, stacked
+    const on = new Set(), put = (d, r0, c0) => DIGITS[d].forEach((row, r) => [...row].forEach((v, c) => v === '1' && on.add((r0 + r) * 13 + c0 + c)))
+    const s = String(a).padStart(2, '0') + String(b).padStart(2, '0')
+    put(s[0], 1, 3); put(s[1], 1, 7); put(s[2], 7, 3); put(s[3], 7, 7)
+    return on
+  }
+  window.glyphDraw = (cv, on, dark = false) => {
+    const s = cv.clientWidth, dpr = devicePixelRatio || 1
+    cv.width = s * dpr; cv.height = s * dpr
+    const x = cv.getContext('2d'); x.scale(dpr, dpr)
+    x.fillStyle = '#000'; x.beginPath(); x.arc(s / 2, s / 2, s / 2, 0, Math.PI * 2); x.fill()
+    if (dark) { x.strokeStyle = '#323232'; x.lineWidth = 1; x.stroke() }
+    const p = s / 16.2, cell = p * .78, o = (s - 13 * p) / 2 + (p - cell) / 2
+    for (let r = 0; r < 13; r++) for (let c = 0; c < 13; c++) {
+      if ((c - 6) ** 2 + (r - 6) ** 2 > 43.6) continue
+      x.fillStyle = on.has(r * 13 + c) ? '#fff' : '#1c1c1c'
+      x.beginPath(); x.roundRect(o + c * p, o + r * p, cell, cell, cell * .15); x.fill()
+    }
+  }
+  window.glyphMount = (cv, bits, dark) => { const ro = new ResizeObserver(() => glyphDraw(cv, bits(), dark)); ro.observe(cv); return () => ro.disconnect() }
+</script>
+</head>
+<body>
+<!--
+TASTE · NOTHING PLAYGROUND
+Source:   https://playground.nothing.tech/ · captured 2026-12-07 at 1440 wide (light; dark read from its theme variables)
+Feels:    a quiet grey lab bench; serif headlines over monospace everything; one yellow, black glyph discs, no depth
+Rules:    - Ground #f2f2f2, tiles #e3e3e3, ink #1c1c1c / #606060 / #777; dark mode is #000 / #1c1c1c / #323232 with ink #f2f2f2
+          - Three voices: serif display 44/44 and 24/24 at 400; Geist Mono 14/20 for all UI, labels 12 uppercase #777; dots ≤20px
+          - The only colour is #ffc700 on the primary pill; red #d71921 only for alerts; never shadows, never gradients on surfaces
+          - Radius 16 on tiles and frames, 8 on icon buttons, full on actions (32 tall); hairlines 1px #e3e3e3, drawings #c8c8c8
+          - Ground carries a 0.9px dot grid, #c8c8c8 at 40%, every 14px; hero frames get 16px + marks at corners and mid-edges
+          - Hover: the action's icon gains a 24px disc (#1c1c1c on yellow, #ffc700 on white), all 150ms cubic-bezier(.4,0,.2,1)
+Swaps:    nType82 (Nothing, licensed) → Instrument Serif; nDot55 (licensed) → Doto 500; Geist Mono as is (OFL)
+Avoid:    drop shadows, weights above 500, sans-serif UI text, accent colours beyond yellow, centred body copy outside the hero
+Note:     source.png is the reference: not committed, remove it before sharing
+-->
+
+<template id="source" data-name="Source · first desktop screen, 1440×900, playground.nothing.tech" data-w="720">
+  <style>:host { display: block; background: var(--taste-ground); } img { display: block; width: 100%; height: auto; }</style>
+  <img src="source.png" alt="The source page's first screen at 1440 by 900, shown at half size">
+</template>
+
+<template id="palette" data-name="Palette · greys, one yellow, light and dark" data-w="680">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font: 12px/17px var(--taste-mono); }
+    .wrap { padding: 28px; }
+    h3 { margin: 0 0 10px; font: 400 12px/16px var(--taste-mono); text-transform: uppercase; color: var(--taste-ink-faint); }
+    .strip { display: flex; height: 96px; border-radius: 16px; overflow: hidden; outline: 1px solid var(--taste-line); }
+    .strip.dark { outline-color: #323232; margin-top: 8px; height: 56px; }
+    .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px 16px; margin: 18px 0 26px; }
+    .keys i { display: block; width: 100%; height: 28px; border-radius: 8px; margin-bottom: 8px; outline: 1px solid var(--taste-line-strong); }
+    .role { color: var(--taste-ink-faint); }
+  </style>
+  <div class="wrap">
+    <h3>Light · share of the page</h3>
+    <div class="strip">
+      <div style="flex:52;background:#f2f2f2"></div><div style="flex:30;background:#e3e3e3"></div><div style="flex:5;background:#c8c8c8"></div>
+      <div style="flex:4;background:#fff"></div><div style="flex:4;background:#000"></div><div style="flex:3;background:#ffc700"></div><div style="flex:2;background:#1c1c1c"></div>
+    </div>
+    <div class="keys">
+      <div><i style="background:#f2f2f2"></i>#f2f2f2<div class="role">ground · page, hero frame</div></div>
+      <div><i style="background:#e3e3e3"></i>#e3e3e3<div class="role">tile · cards, frame hairline</div></div>
+      <div><i style="background:#ffffff"></i>#ffffff<div class="role">raised · secondary pill, icon btn</div></div>
+      <div><i style="background:#ffc700"></i>#ffc700<div class="role">accent · primary pill only</div></div>
+      <div><i style="background:#1c1c1c"></i>#1c1c1c<div class="role">ink · headings, menu pill</div></div>
+      <div><i style="background:#606060"></i>#606060<div class="role">ink soft · descriptions, counts</div></div>
+      <div><i style="background:#777"></i>#777777<div class="role">ink faint · labels, footer</div></div>
+      <div><i style="background:#c8c8c8"></i>#c8c8c8<div class="role">line · drawings, dots, + marks</div></div>
+      <div><i style="background:#000"></i>#000000<div class="role">glyph disc · off cells #1c1c1c</div></div>
+      <div><i style="background:#d71921"></i>#d71921<div class="role">alert · errors, record dot</div></div>
+    </div>
+    <h3>Dark theme</h3>
+    <div class="strip dark">
+      <div style="flex:60;background:#000"></div><div style="flex:22;background:#1c1c1c"></div><div style="flex:8;background:#323232"></div>
+      <div style="flex:4;background:#484848"></div><div style="flex:3;background:#f2f2f2"></div><div style="flex:3;background:#ffc700"></div>
+    </div>
+    <div class="keys" style="margin-bottom:0">
+      <div><i style="background:#000"></i>#000000<div class="role">ground</div></div>
+      <div><i style="background:#1c1c1c"></i>#1c1c1c<div class="role">raised · icon buttons</div></div>
+      <div><i style="background:#323232"></i>#323232<div class="role">tile · frame hairline</div></div>
+      <div><i style="background:#f2f2f2"></i>#f2f2f2<div class="role">ink · menu pill; soft #c8c8c8</div></div>
+    </div>
+  </div>
+</template>
+
+<template id="fonts" data-name="Fonts · serif display, mono body, dot marks" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); }
+    .fam { display: grid; grid-template-columns: 120px 1fr; gap: 6px 24px; padding: 26px 28px; border-top: 1px solid var(--taste-line-strong); align-items: end; }
+    .fam:first-child { border-top: 0; }
+    .aa { font-size: 96px; line-height: .8; }
+    .set { font: 14px/20px var(--taste-mono); color: var(--taste-ink-soft); word-break: break-all; }
+    .w { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; padding-top: 12px; font-size: 22px; }
+    .w span, .name { font: 400 12px/16px var(--taste-mono); color: var(--taste-ink-faint); }
+    .name { grid-column: 1 / -1; text-transform: uppercase; }
+    .serif { font-family: var(--taste-serif); } .mono { font-family: var(--taste-mono); } .dot { font-family: var(--taste-dot); font-weight: 500; }
+  </style>
+  <div class="fam serif">
+    <div class="aa">Aa</div><div class="set serif" style="font:22px/26px var(--taste-serif)">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</div>
+    <div class="w" style="font-size:30px">Weather faces, made by hand <span>400 · hero 44, section titles 24</span></div>
+    <div class="name">Instrument Serif · swaps nType82 Headline / Regular</div>
+  </div>
+  <div class="fam mono">
+    <div class="aa" style="font-size:80px">Aa</div><div class="set">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 [ ] ( ) / -</div>
+    <div class="w" style="font-size:16px;font-weight:500">Publish your toy <span>500 · pill labels, creator names</span></div>
+    <div class="w" style="font-size:16px;font-weight:400">Pick a face and pass it on. <span>400 · body, labels, counts</span></div>
+    <div class="name">Geist Mono · as on the source</div>
+  </div>
+  <div class="fam dot">
+    <div class="aa" style="font-size:88px">Aa</div><div class="set dot" style="font:500 18px/24px var(--taste-dot)">ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789</div>
+    <div class="w dot" style="font-size:20px">FIELD KIT (B) <span class="mono">500 · wordmark, clock, game titles</span></div>
+    <div class="name mono">Doto · swaps nDot55</div>
+  </div>
+</template>
+
+<template id="type-scale" data-name="Type scale · hero serif to footer mono" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); }
+    .row { display: grid; grid-template-columns: 1fr 220px; align-items: baseline; gap: 24px; padding: 14px 28px; border-top: 1px solid var(--taste-line); }
+    .row:first-child { border-top: 0; padding-top: 28px; } .row:last-child { padding-bottom: 28px; }
+    .label { font: 11px/16px var(--taste-mono); color: var(--taste-ink-faint); }
+  </style>
+  <div class="row"><span style="font:400 44px/44px var(--taste-serif)">Draw on the dark matrix.</span><span class="label">hero · serif 400 · 44/44 · 0</span></div>
+  <div class="row"><span style="font:400 24px/24px var(--taste-serif)">Weather Faces (Beta)</span><span class="label">section · serif 400 · 24/24 · 0</span></div>
+  <div class="row"><span style="font:400 14px/17.5px var(--taste-mono);letter-spacing:-.02em;color:#484848">Tinkerers share small faces, presets and toys.</span><span class="label">hero lede · mono 400 · 14/17.5 · −0.02em</span></div>
+  <div class="row"><span style="font:400 14px/20px var(--taste-mono);color:var(--taste-ink-soft)">Small faces for the matrix, shared by the people who drew them.</span><span class="label">description · mono 400 · 14/20 · 0</span></div>
+  <div class="row"><span style="font:500 14px/20px var(--taste-mono)">Upload your face</span><span class="label">pill · mono 500 · 14/20 · 0</span></div>
+  <div class="row"><span style="font:400 12px/17px var(--taste-mono);text-transform:uppercase;color:var(--taste-ink-faint)">Tide clock &nbsp; [118]</span><span class="label">tile label · mono 400 · 12/17 · upper</span></div>
+  <div class="row"><span style="font:500 12px/18px var(--taste-mono);color:#929292">Ilse Varga</span><span class="label">creator · mono 500 · 12/18 · #929292</span></div>
+  <div class="row"><span style="font:500 20px/18px var(--taste-dot)">FIELD KIT (B)</span><span class="label">wordmark · dot 500 · 20/18 · 0</span></div>
+  <div class="row"><span style="font:400 10px/18px var(--taste-mono);text-transform:uppercase;color:var(--taste-ink-faint)">Terms &nbsp; Privacy &nbsp; Forum</span><span class="label">footer · mono 400 · 10/18 · upper</span></div>
+</template>
+
+<template id="signature" data-name="Signature · dotted hero frame with glyph clock and floating toys" data-w="960" data-h="600">
+  <style>
+    :host { display: block; height: 100%; background: var(--taste-ground); padding: 20px; box-sizing: border-box; }
+    .frame { position: relative; height: 100%; border: 1px solid var(--taste-line); border-radius: 16px; background: var(--taste-dots); overflow: hidden; }
+    .plus { position: absolute; width: 16px; height: 16px; }
+    .plus::before, .plus::after { content: ""; position: absolute; background: #d6d6d6; }
+    .plus::before { left: 7.5px; top: 0; width: 1px; height: 16px; } .plus::after { top: 7.5px; left: 0; height: 1px; width: 16px; }
+    .copy { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding-bottom: 90px; }
+    h1 { margin: 0; font: 400 44px/44px var(--taste-serif); color: var(--taste-ink); }
+    p { margin: 22px auto 0; max-width: 520px; font: 400 14px/17.5px var(--taste-mono); letter-spacing: -.02em; color: #484848; }
+    .clock { position: absolute; right: 56px; top: 48px; width: 146px; height: 146px; }
+    .orbs { position: absolute; left: 70px; top: 62px; width: 180px; height: 180px; }
+    .orb { position: absolute; width: 56px; height: 56px; border-radius: 50%; background: #000; display: grid; place-items: center; }
+    .orb svg { width: 34px; height: 34px; }
+    .stack { position: absolute; left: 60px; bottom: 56px; width: 250px; height: 150px; }
+    .photo { position: absolute; width: 92px; height: 140px; border-radius: 14px; }
+    .p1 { left: 0; transform: rotate(-9deg); background: radial-gradient(60px 80px at 30% 30%, #9ccf5a, transparent), repeating-linear-gradient(115deg, #3f6b22 0 6px, #6da13b 6px 11px, #2c4d18 11px 15px); }
+    .p2 { left: 72px; top: -4px; background: linear-gradient(#cfc6b3 0 32%, #8f8a7c 32% 36%, #d9d2c2 36% 62%, #e8a33a 62% 70%, #6e7a64 70%); }
+    .p3 { left: 148px; transform: rotate(8deg); background: linear-gradient(160deg, #2b6f63 0 40%, #e3e0d4 40% 48%, #1f2b24 48% 100%); }
+    .game { position: absolute; left: 50%; margin-left: -30px; bottom: 56px; width: 136px; height: 136px; border-radius: 18px; background: #1c1c1c; padding: 12px; box-sizing: border-box;
+            font: 500 8px/1 var(--taste-mono); color: #f2f2f2; display: grid; grid-template-columns: 54px 1fr; gap: 8px; }
+    .well { background: repeating-linear-gradient(90deg, transparent 0 5px, #1c1c1c 5px 6px), repeating-linear-gradient(transparent 0 5px, #1c1c1c 5px 6px), #3a3a3a; border-radius: 3px; position: relative; }
+    .well i { position: absolute; width: 5px; height: 5px; }
+    .side { display: grid; align-content: space-between; justify-items: end; }
+    .keys { display: grid; grid-template-columns: repeat(2, 18px); gap: 4px; }
+    .keys b { height: 18px; border-radius: 4px; background: #484848; }
+    .space { position: absolute; right: 40px; bottom: 60px; width: 290px; height: 146px; border-radius: 16px; overflow: hidden;
+             background: radial-gradient(1px 1px at 20% 30%, #fff 50%, transparent), radial-gradient(1px 1px at 70% 20%, #ddd 50%, transparent), radial-gradient(1px 1px at 85% 70%, #fff 50%, transparent),
+                         radial-gradient(1px 1px at 35% 80%, #aaa 50%, transparent), radial-gradient(1px 1px at 55% 55%, #fff 50%, transparent), radial-gradient(1px 1px at 10% 65%, #ccc 50%, transparent), #0a0a12;
+             display: grid; place-content: center; text-align: center; color: #f2f2f2; }
+    .space b { font: 700 26px/26px var(--taste-dot); letter-spacing: .06em; }
+    .space em { font: 700 17px/22px var(--taste-dot); letter-spacing: .14em; color: #bdbdbd; font-style: normal; }
+    .space small { font: 500 9px/18px var(--taste-mono); letter-spacing: .12em; color: #9a9a9a; }
+  </style>
+  <div class="frame">
+    <span class="plus" style="left:16px;top:16px"></span><span class="plus" style="left:calc(50% - 8px);top:16px"></span><span class="plus" style="right:16px;top:16px"></span>
+    <span class="plus" style="left:16px;bottom:16px"></span><span class="plus" style="left:calc(50% - 8px);bottom:16px"></span><span class="plus" style="right:16px;bottom:16px"></span>
+    <div class="orbs" aria-hidden="true">
+      <div class="orb" style="left:62px;top:0"><svg viewBox="0 0 34 34" fill="none" stroke="#fff" stroke-width="2"><path d="M7 10h20L17 27z"/><path d="M12 10l5 10 5-10"/></svg></div>
+      <div class="orb" style="left:0;top:52px"><svg viewBox="0 0 34 34" fill="#fff"><circle cx="17" cy="17" r="2"/><g opacity=".9"><rect x="16" y="3" width="2" height="7"/><rect x="16" y="24" width="2" height="7"/><rect x="3" y="16" width="7" height="2"/><rect x="24" y="16" width="7" height="2"/><rect x="7" y="7" width="3" height="3"/><rect x="24" y="24" width="3" height="3"/><rect x="24" y="7" width="3" height="3"/><rect x="7" y="24" width="3" height="3"/></g></svg></div>
+      <div class="orb" style="left:112px;top:62px;background:conic-gradient(from 200deg,#e2502b,#f2c14e,#3aa6a0,#1c1c1c,#e2502b)"><svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="11" fill="#1c1c1c"/><circle cx="17" cy="14" r="4" fill="#bbb"/><path d="M9 26c2-5 14-5 16 0" fill="#bbb"/></svg></div>
+      <div class="orb" style="left:52px;top:112px;background:radial-gradient(circle at 40% 35%,#9bb07a,#4c5d36 70%)"><svg viewBox="0 0 34 34"><circle cx="17" cy="15" r="5" fill="#2e2a24"/><path d="M8 30c2-7 16-7 18 0" fill="#2e2a24"/></svg></div>
+    </div>
+    <canvas class="clock" role="img" aria-label="A glyph matrix disc showing the current hour and minute"></canvas>
+    <div class="copy">
+      <h1>Small apps for a quiet screen.<br>Make one, then pass it on.</h1>
+      <p>Thousands of tinkerers trade glyph toys and presets here. Start from a blank matrix, see what the forum makes.</p>
+    </div>
+    <div class="stack" aria-hidden="true"><div class="photo p1"></div><div class="photo p3"></div><div class="photo p2"></div></div>
+    <div class="game" role="img" aria-label="A small block game widget">
+      <div class="well"><i style="left:18px;top:6px;background:#ffc700"></i><i style="left:24px;top:6px;background:#ffc700"></i><i style="left:6px;bottom:0;background:#7a3cff"></i><i style="left:12px;bottom:0;background:#36c0e0"></i><i style="left:18px;bottom:0;background:#36c0e0"></i><i style="left:24px;bottom:6px;background:#2ccf6a"></i></div>
+      <div class="side"><span>LINES 0</span><span style="color:#2ccf6a">▚</span><div class="keys"><b></b><b></b><b></b><b></b></div></div>
+    </div>
+    <div class="space" role="img" aria-label="A starfield game card"><b>ORBIT</b><em>RUNNER</em><small>TAP TO START</small></div>
+  </div>
+</template>
+<script>
+  taste.setup('signature', (root) => {
+    const cv = root.querySelector('.clock'), now = () => { const d = new Date(); return glyphDigits(d.getHours(), d.getMinutes()) }
+    const stop = glyphMount(cv, now)
+    const id = setInterval(() => glyphDraw(cv, now()), 10000)
+    return () => { stop(); clearInterval(id) }
+  })
+</script>
+
+<template id="pill-actions" data-name="Button · yellow and white pills, rest hover press focus" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); background: var(--taste-dots), var(--taste-ground); font-family: var(--taste-mono); }
+    .grid { display: grid; grid-template-columns: repeat(2, 300px); gap: 14px 24px; padding: 28px; justify-content: center; }
+    .label { font: 400 12px/16px var(--taste-mono); text-transform: uppercase; color: var(--taste-ink-faint); }
+    button { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 32px; padding: 0 4px 0 12px; border: 0; border-radius: 9999px;
+             font: 500 14px/20px var(--taste-mono); color: var(--taste-ink); cursor: pointer; transition: all .15s var(--taste-ease); }
+    .y { background: var(--taste-accent); } .w { background: var(--taste-raised); }
+    .ic { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; transition: all .15s var(--taste-ease); }
+    .ic svg { width: 14px; height: 14px; }
+    .y:hover .ic, .y.is-hover .ic { background: var(--taste-ink); color: var(--taste-accent); }
+    .w:hover .ic, .w.is-hover .ic { background: var(--taste-accent); }
+    button:active, button.is-press { filter: brightness(.94); }
+    button:focus-visible, button.is-focus { outline: 2px solid var(--taste-ink); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { button, .ic { transition: none; } }
+  </style>
+  <div class="grid">
+    <span class="label">rest</span><span class="label">hover</span>
+    <button class="y" type="button">Upload your face<span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M8 13V3M4 7l4-4 4 4M3 14h10"/></svg></span></button>
+    <button class="y is-hover" type="button">Start a toy<span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 12l8-8M6 4h6v6"/></svg></span></button>
+    <button class="w" type="button">Browse all<span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 8h12M9 3l5 5-5 5"/></svg></span></button>
+    <button class="w is-hover" type="button">Browse all<span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 8h12M9 3l5 5-5 5"/></svg></span></button>
+    <span class="label">press</span><span class="label">focus</span>
+    <button class="y is-press" type="button">Start a toy<span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 12l8-8M6 4h6v6"/></svg></span></button>
+    <button class="w is-focus" type="button">Browse all<span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 8h12M9 3l5 5-5 5"/></svg></span></button>
+  </div>
+</template>
+
+<template id="header-controls" data-name="Controls · header icon buttons and menu pill, light and dark" data-w="520">
+  <style>
+    :host { display: grid; grid-template-columns: 1fr 1fr; font-family: var(--taste-mono); background: var(--taste-ground); }
+    .side { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 36px 20px; }
+    .light { background: var(--taste-ground); --raised: #fff; --ink: #1c1c1c; --pill: #1c1c1c; --pill-ink: #f2f2f2; --hov: #e3e3e3; }
+    .dark { background: #000; --raised: #1c1c1c; --ink: #f2f2f2; --pill: #f2f2f2; --pill-ink: #1c1c1c; --hov: #323232; }
+    button { border: 0; cursor: pointer; display: grid; place-items: center; transition: all .15s var(--taste-ease); }
+    .sq { width: 32px; height: 32px; border-radius: 8px; background: var(--raised); color: var(--ink); }
+    .sq:hover { background: var(--hov); }
+    .menu { width: 88px; height: 32px; border-radius: 9999px; background: var(--pill); }
+    .menu i { display: block; width: 24px; height: 1.5px; background: var(--pill-ink); box-shadow: 0 5px 0 var(--pill-ink); margin-top: -5px; transition: all .15s var(--taste-ease); }
+    .menu:hover i { width: 30px; }
+    button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+    button:active { transform: scale(.96); }
+    svg { width: 16px; height: 16px; }
+    @media (prefers-reduced-motion: reduce) { button, .menu i { transition: none; } }
+  </style>
+  <div class="side light">
+    <button class="sq" type="button" aria-label="Switch theme"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.5a6.5 6.5 0 0 0 0 13z" fill="currentColor"/></svg></button>
+    <button class="sq" type="button" aria-label="Account"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
+    <button class="menu" type="button" aria-label="Open menu"><i></i></button>
+  </div>
+  <div class="side dark">
+    <button class="sq" type="button" aria-label="Switch theme"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg></button>
+    <button class="sq" type="button" aria-label="Account"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
+    <button class="menu" type="button" aria-label="Open menu"><i></i></button>
+  </div>
+</template>
+
+<template id="toy-card" data-name="Card · glyph toy tile, light and dark, with like" data-w="720">
+  <style>
+    :host { display: grid; grid-template-columns: 1fr 1fr; font-family: var(--taste-mono); background: var(--taste-ground); }
+    .side { padding: 20px; }
+    .light { background: var(--taste-ground); --tile: #e3e3e3; --draw: #c8c8c8; --label: #777; --count: #606060; --name: #929292; --av: #323232; }
+    .dark { background: #000; --tile: #1c1c1c; --draw: #323232; --label: #777; --count: #c8c8c8; --name: #777; --av: #484848; }
+    .card { position: relative; aspect-ratio: 1; border-radius: 16px; background: var(--tile); overflow: hidden; cursor: pointer; }
+    .card:focus-visible { outline: 2px solid var(--taste-accent); outline-offset: 3px; }
+    svg.draw { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .top { position: absolute; left: 16px; right: 16px; top: 18px; display: flex; justify-content: space-between; align-items: center; font: 400 12px/17px var(--taste-mono); text-transform: uppercase; color: var(--label); }
+    .count { display: flex; align-items: center; gap: 6px; color: var(--count); }
+    .like { background: none; border: 0; padding: 0; color: inherit; cursor: pointer; display: grid; }
+    .like svg { width: 14px; height: 14px; transition: transform .2s var(--taste-ease); }
+    .like[aria-pressed="true"] path { fill: var(--taste-alert); stroke: var(--taste-alert); }
+    .like:active svg { transform: scale(.8); }
+    .like:focus-visible { outline: 2px solid var(--label); outline-offset: 2px; border-radius: 2px; }
+    canvas { position: absolute; left: 50%; top: 50%; width: 46%; height: 46%; transform: translate(-50%, -50%); }
+    .by { position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 8px; font: 500 12px/18px var(--taste-mono); color: var(--name); }
+    .av { width: 24px; height: 24px; border-radius: 50%; background: var(--av); color: #f2f2f2; display: grid; place-items: center; font: 500 13px/1 var(--taste-dot); }
+    @media (prefers-reduced-motion: reduce) { .like svg { transition: none; } }
+  </style>
+  <div class="side light">
+    <div class="card" tabindex="0">
+      <svg class="draw" viewBox="0 0 300 300" fill="none" stroke="var(--draw)" aria-hidden="true">
+        <rect x="-30" y="36" width="300" height="300" rx="56"/><rect x="-16" y="52" width="272" height="272" rx="44"/>
+        <circle cx="38" cy="112" r="14"/><circle cx="38" cy="160" r="16"/><circle cx="38" cy="160" r="8"/>
+        <path d="M210 36v30h16V36M-30 250h90a40 40 0 0 1 40 40v20"/><rect x="226" y="224" width="20" height="20" rx="5"/>
+      </svg>
+      <div class="top"><span>Moon phase</span><span class="count">[214]<button class="like" type="button" aria-pressed="false" aria-label="Like"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M8 13.5S2 9.8 2 5.8A3 3 0 0 1 8 4.4a3 3 0 0 1 6 1.4c0 4-6 7.7-6 7.7z"/></svg></button></span></div>
+      <canvas class="moon" role="img" aria-label="Glyph disc showing a crescent moon"></canvas>
+      <div class="by"><span class="av">I</span>Ilse Varga</div>
+    </div>
+  </div>
+  <div class="side dark">
+    <div class="card" tabindex="0">
+      <svg class="draw" viewBox="0 0 300 300" fill="none" stroke="var(--draw)" aria-hidden="true">
+        <rect x="30" y="36" width="300" height="300" rx="56"/><rect x="46" y="52" width="272" height="272" rx="44"/>
+        <path d="M80 36v30h16V36M330 250h-90a40 40 0 0 0-40 40v20"/><circle cx="262" cy="112" r="14"/>
+      </svg>
+      <div class="top"><span>Step counter</span><span class="count">[87]<button class="like" type="button" aria-pressed="true" aria-label="Like"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M8 13.5S2 9.8 2 5.8A3 3 0 0 1 8 4.4a3 3 0 0 1 6 1.4c0 4-6 7.7-6 7.7z"/></svg></button></span></div>
+      <canvas class="steps" role="img" aria-label="Glyph disc showing the number 48 over 12"></canvas>
+      <div class="by"><span class="av">T</span>Tomek R.</div>
+    </div>
+  </div>
+</template>
+<script>
+  taste.setup('toy-card', (root) => {
+    root.querySelectorAll('.like').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true') }))
+    const moon = new Set()
+    for (let r = 0; r < 13; r++) for (let c = 0; c < 13; c++) if ((c - 6) ** 2 + (r - 6) ** 2 <= 22 && (c - 8.5) ** 2 + (r - 5) ** 2 > 18) moon.add(r * 13 + c)
+    const a = glyphMount(root.querySelector('.moon'), () => moon)
+    const b = glyphMount(root.querySelector('.steps'), () => glyphDigits(48, 12), true)
+    return () => { a(); b() }
+  })
+</script>
+
+<template id="application" data-name="Application · publish dialog for a glyph toy" data-w="600">
+  <style>
+    :host { display: block; background: var(--taste-dots), var(--taste-ground); padding: 32px; font-family: var(--taste-mono); color: var(--taste-ink); }
+    .dlg { background: var(--taste-raised); border: 1px solid var(--taste-line); border-radius: 16px; padding: 24px; display: grid; gap: 20px; }
+    .head { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: start; }
+    h2 { margin: 0; font: 400 24px/24px var(--taste-serif); }
+    .head p { margin: 8px 0 0; font: 400 14px/20px var(--taste-mono); color: var(--taste-ink-soft); }
+    canvas { width: 72px; height: 72px; }
+    label, .lab { display: block; font: 400 12px/17px var(--taste-mono); text-transform: uppercase; color: var(--taste-ink-faint); margin-bottom: 8px; }
+    input { box-sizing: border-box; width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--taste-line); border-radius: 8px; background: var(--taste-ground);
+            font: 400 14px/20px var(--taste-mono); color: var(--taste-ink); transition: all .15s var(--taste-ease); }
+    input:hover { border-color: var(--taste-line-strong); }
+    input:focus-visible { outline: none; border-color: var(--taste-ink); background: #fff; }
+    .seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--taste-ground); border: 1px solid var(--taste-line); border-radius: 9999px; padding: 3px; }
+    .seg button { height: 26px; border: 0; border-radius: 9999px; background: none; font: 400 12px/1 var(--taste-mono); color: var(--taste-ink-soft); cursor: pointer; transition: all .15s var(--taste-ease); }
+    .seg button[aria-pressed="true"] { background: var(--taste-ink); color: var(--taste-ground); font-weight: 500; }
+    .row { display: flex; justify-content: space-between; align-items: center; padding-top: 16px; border-top: 1px solid var(--taste-line); font: 400 14px/20px var(--taste-mono); }
+    .sw { width: 36px; height: 20px; border-radius: 9999px; border: 0; padding: 2px; background: var(--taste-line-strong); cursor: pointer; transition: all .15s var(--taste-ease); }
+    .sw::after { content: ""; display: block; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s var(--taste-ease); }
+    .sw[aria-checked="true"] { background: var(--taste-ink); } .sw[aria-checked="true"]::after { transform: translateX(16px); }
+    .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .pill { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 4px 0 12px; border: 0; border-radius: 9999px; font: 500 14px/20px var(--taste-mono); color: var(--taste-ink); cursor: pointer; transition: all .15s var(--taste-ease); }
+    .ghost { background: var(--taste-ground); } .go { background: var(--taste-accent); }
+    .ic { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; transition: all .15s var(--taste-ease); }
+    .go:hover .ic { background: var(--taste-ink); color: var(--taste-accent); } .ghost:hover .ic { background: var(--taste-accent); }
+    button:focus-visible { outline: 2px solid var(--taste-ink); outline-offset: 2px; }
+    .ic svg { width: 14px; height: 14px; }
+    @media (prefers-reduced-motion: reduce) { input, .seg button, .sw, .sw::after, .pill, .ic { transition: none; } }
+  </style>
+  <div class="dlg" role="dialog" aria-labelledby="pubt">
+    <div class="head">
+      <div><h2 id="pubt">Publish Tide Clock</h2><p>Shared toys appear in the forum grid. You can pull it back at any time.</p></div>
+      <canvas role="img" aria-label="Preview of the toy on a glyph disc"></canvas>
+    </div>
+    <div><label for="nm">Name</label><input id="nm" value="Tide clock"></div>
+    <div><span class="lab">Brightness</span><div class="seg" role="group" aria-label="Brightness"><button type="button" aria-pressed="false">Dim</button><button type="button" aria-pressed="true">Normal</button><button type="button" aria-pressed="false">Bright</button></div></div>
+    <div class="row">Show on the lock screen<button class="sw" type="button" role="switch" aria-checked="true" aria-label="Show on the lock screen"></button></div>
+    <div class="acts">
+      <button class="pill ghost" type="button">Keep editing<span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M14 8H2M7 3L2 8l5 5"/></svg></span></button>
+      <button class="pill go" type="button">Publish<span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M8 13V3M4 7l4-4 4 4M3 14h10"/></svg></span></button>
+    </div>
+  </div>
+</template>
+<script>
+  taste.setup('application', (root) => {
+    root.querySelectorAll('.seg button').forEach((b, _, all) => b.addEventListener('click', () => all.forEach((o) => o.setAttribute('aria-pressed', o === b))))
+    const sw = root.querySelector('.sw'); sw.addEventListener('click', () => sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') !== 'true'))
+    const wave = new Set()
+    for (let c = 0; c < 13; c++) { const r = Math.round(6 + 2.4 * Math.sin(c / 2)); wave.add(r * 13 + c); wave.add((r + 1) * 13 + c) }
+    return glyphMount(root.querySelector('canvas'), () => wave)
+  })
+</script>
+</body>
+</html>
