@@ -30,10 +30,9 @@ def loader_html(message: str = "Processing…") -> str:
     }}
     .crf-loader-label {{
       margin-top: 16px;
-      font-family: 'Aeonik Mono', ui-monospace, monospace;
       font-size: 12px;
       font-weight: 400;
-      color: #818181;
+      color: var(--taste-ink-soft);
       letter-spacing: 0.5px;
       text-transform: uppercase;
     }}

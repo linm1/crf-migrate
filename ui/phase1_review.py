@@ -58,25 +58,11 @@ def render_phase1(profiles_dir: Path) -> None:
         .st-key-p1_category_card {
             margin-top: 0 !important;
         }
-        /* White background for counts and category cards */
+        /* Card surfaces and buttons come from the theme tokens (ui/theme.py) */
         .st-key-p1_counts_card,
-        .st-key-p1_category_card {
-            background: #FFFFFF !important;
-        }
-        /* White background for upload card */
+        .st-key-p1_category_card,
         .st-key-p1_upload_card {
-            background: #FFFFFF !important;
-        }
-        .st-key-p1_upload_card .stButton > button {
-            background: #383838 !important;
-            color: #FFFFFF !important;
-            border: 2px solid #383838 !important;
-            font-weight: 400 !important;
-        }
-        .st-key-p1_upload_card .stButton > button:hover {
-            background: #383838 !important;
-            color: #FFFFFF !important;
-            border-color: #383838 !important;
+            background: var(--taste-raised) !important;
         }
         </style>
         """,
@@ -85,8 +71,8 @@ def render_phase1(profiles_dir: Path) -> None:
 
     # ── Single HTML row for all three section headers (guarantees same baseline) ──
     _hdr = (
-        "font-family:'Aeonik Mono',ui-monospace,monospace;font-size:12px;font-weight:700;"
-        "color:#383838;text-transform:uppercase;letter-spacing:0.5px;"
+        "font-size:12px;font-weight:700;"
+        "color:var(--taste-ink);text-transform:uppercase;"
         "margin:0;padding:0;"
     )
     st.markdown(
@@ -251,12 +237,12 @@ _CATEGORY_COLORS = {
 }
 
 _LABEL_STYLE = (
-    "font-family:'Aeonik Mono',ui-monospace,monospace;font-size:11px;font-weight:600;"
-    "color:#818181;text-transform:uppercase;letter-spacing:0.5px;margin:0 0 4px 0;"
+    "font-size:11px;font-weight:600;"
+    "color:var(--taste-ink-soft);text-transform:uppercase;margin:0 0 4px 0;"
 )
 _NUMBER_STYLE = (
-    "font-family:'Aeonik Mono',ui-monospace,monospace;font-size:32px;font-weight:700;"
-    "color:#383838;line-height:1.1;margin:0 0 16px 0;"
+    "font-size:32px;font-weight:700;"
+    "color:var(--taste-ink);line-height:1.1;margin:0 0 16px 0;"
 )
 
 
@@ -291,7 +277,7 @@ def _render_category_card(annotations: list[AnnotationRecord]) -> None:
             f'padding:3px 0;font-family:\'Aeonik Mono\',ui-monospace,monospace;font-size:12px;">'
             f'<span style="background:{bg_col};color:{text_col};border:2px solid {border_col};'
             f'padding:1px 7px;font-weight:600;">{cat}</span>'
-            f'<strong style="color:#383838;">{cnt}</strong>'
+            f'<strong style="color:var(--taste-ink);">{cnt}</strong>'
             f'</div>'
         )
 

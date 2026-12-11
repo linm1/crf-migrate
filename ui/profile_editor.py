@@ -28,14 +28,14 @@ def _inject_page_css() -> None:
     st.markdown(
         """
         <style>
-        .pe-section-title { font-family: 'Aeonik Mono', ui-monospace, monospace; font-size: 18px;
-            font-weight: 400; color: #383838; text-transform: uppercase;
-            letter-spacing: 0.5px; margin: 0 0 4px 0; }
-        .pe-help-text { font-size: 12px; color: #818181;
-            font-family: 'Aeonik Mono', ui-monospace, monospace; margin: -4px 0 8px 0; }
-        .pe-field-label { font-size: 13px; font-weight: 600; color: #383838;
-            font-family: Aeonik, ui-sans-serif, sans-serif; margin: 0 0 2px 0; }
-        .pe-yaml-header { background: #383838; display: flex; align-items: center;
+        .pe-section-title { font-size: 18px;
+            font-weight: 400; color: var(--taste-ink);
+            margin: 0 0 4px 0; }
+        .pe-help-text { font-size: 12px; color: var(--taste-ink-soft);
+            margin: -4px 0 8px 0; }
+        .pe-field-label { font-size: 13px; font-weight: 600; color: var(--taste-ink);
+            margin: 0 0 2px 0; }
+        .pe-yaml-header { background: var(--taste-ink); display: flex; align-items: center;
             justify-content: space-between; padding: 8px 12px; }
         .pe-yaml-dots { display: flex; gap: 6px; align-items: center; }
         .pe-yaml-dot { display: inline-block; width: 12px; height: 12px;
@@ -49,15 +49,14 @@ def _inject_page_css() -> None:
             margin-top: 0 !important;
             border-radius: 0 !important; }
         .pe-chip { display: inline-flex; align-items: center;
-            background: #f8f8f7; border: 2px solid #383838; height: 28px; padding: 0 12px;
-            font-size: 13px; color: #383838;
-            font-family: Aeonik, ui-sans-serif, sans-serif; margin: 2px; }
+            background: var(--taste-tile); border: 1px solid var(--taste-line-strong); height: 28px; padding: 0 12px;
+            font-size: 13px; color: var(--taste-ink);
+            border-radius: 9999px; margin: 2px; }
         /* Domain code badge-buttons: pill shape with inline × */
         [class*="st-key-del_code_"] button {
-            background: #f8f8f7 !important;
-            color: #383838 !important;
-            border: 2px solid #383838 !important;
-            border-radius: 0 !important;
+            background: var(--taste-tile) !important;
+            color: var(--taste-ink) !important;
+            border: 1px solid var(--taste-line-strong) !important;
             padding: 2px 10px !important;
             font-size: 12px !important;
             font-family: 'Aeonik Mono', ui-monospace, monospace !important;
@@ -69,28 +68,27 @@ def _inject_page_css() -> None:
             width: auto !important;
             outline: none !important; }
         [class*="st-key-del_code_"] button:hover {
-            background: #f4efea !important;
-            border-color: #383838 !important; }
+            background: var(--taste-hov) !important;
+            border-color: var(--taste-ink) !important; }
         [class*="st-key-del_code_"] { padding: 2px !important; }
 
-        .pe-cat-badge { display: inline-block; background: #EAF0FF;
+        .pe-cat-badge { display: inline-block; background: var(--taste-tile);
             padding: 2px 8px; font-size: 11px; font-weight: 600;
-            color: #383838; font-family: Aeonik, ui-monospace, monospace; }
-        .pe-table-header { font-family: Aeonik, ui-sans-serif, sans-serif; font-size: 11px;
-            font-weight: 600; color: #818181; text-transform: uppercase;
-            letter-spacing: 0.5px; padding: 4px 0 8px 0; }
-        .pe-slider-badge { display: inline-block; background: #383838;
-            color: #FFFFFF; font-size: 11px;
-            font-family: ui-monospace, Consolas, monospace;
+            color: var(--taste-ink); }
+        .pe-table-header { font-size: 11px;
+            font-weight: 600; color: var(--taste-ink-soft); text-transform: uppercase;
+            padding: 4px 0 8px 0; }
+        .pe-slider-badge { display: inline-block; background: var(--taste-pill);
+            color: var(--taste-pill-ink); font-size: 11px;
             padding: 2px 8px; min-width: 40px; text-align: center; }
         .pe-swatch { display: inline-block; width: 20px; height: 20px;
-            border: 2px solid #383838; vertical-align: middle; margin-left: 8px; }
-        .pe-yaml-terminal { background: #383838; color: #d7d7d7;
+            border: 1px solid var(--taste-ink); vertical-align: middle; margin-left: 8px; }
+        .pe-yaml-terminal { background: var(--taste-ink); color: var(--taste-ground);
             font-family: ui-monospace, Consolas, 'Courier New', monospace;
             font-size: 12px; padding: 16px; min-height: 300px;
             overflow-x: auto; white-space: pre; margin: 0;
             list-style: none !important; }
-        .pe-yaml-filename { font-size: 11px; color: #d7d7d7;
+        .pe-yaml-filename { font-size: 11px; color: var(--taste-ground);
             font-family: ui-monospace, monospace; }
         /* Profile editor inner action buttons (non-topbar): row actions, add buttons */
         .st-key-add_rule_btn button p, .st-key-add_visit_rule button p,
@@ -107,16 +105,16 @@ def _inject_page_css() -> None:
             font-weight: 400 !important; }
         /* Full-width list rows with delete icon */
         [class*="st-key-list_row_"] {
-            background: #f8f8f7 !important;
-            border: 2px solid #383838 !important;
+            background: var(--taste-tile) !important;
+            border: 1px solid var(--taste-line-strong) !important;
             padding: 4px 8px !important;
             margin-bottom: 4px !important; }
         [class*="st-key-list_row_"]:hover {
-            background: #f4efea !important; }
+            background: var(--taste-hov) !important; }
         [class*="st-key-list_row_"] [class*="st-key-del_row_"] button {
-            background: #FFFFFF !important;
-            border: 2px solid #383838 !important;
-            color: #383838 !important;
+            background: var(--taste-raised) !important;
+            border: 1px solid var(--taste-line-strong) !important;
+            color: var(--taste-ink) !important;
             font-size: 14px !important;
             padding: 0 !important;
             width: 24px !important;
@@ -127,9 +125,9 @@ def _inject_page_css() -> None:
             align-items: center !important;
             justify-content: center !important; }
         [class*="st-key-list_row_"] [class*="st-key-del_row_"] button:hover {
-            color: #FFFFFF !important;
-            background: #FF5F56 !important;
-            border-color: #FF5F56 !important; }
+            color: #ffffff !important;
+            background: var(--taste-alert) !important;
+            border-color: var(--taste-alert) !important; }
         /* Right-align the delete button within its column */
         [class*="st-key-list_row_"] [class*="st-key-del_row_"] {
             min-width: 0 !important;
@@ -155,7 +153,7 @@ def _inject_page_css() -> None:
         /* Muted labels inside classification rule drawers */
         [class*="st-key-rule_"] label p,
         [class*="st-key-rule_"] .stCheckbox label p {
-            color: #383838 !important;
+            color: var(--taste-ink) !important;
             font-size: 12px !important; }
         </style>
         """,
@@ -356,7 +354,7 @@ def _render_classification_rules_tab(draft: dict, profiles_dir: Path, selected: 
         bg = _RULE_BG_COLORS.get(cat, "#ECEFF1")
         expander_label = f":{color}[**{cat}**] - :gray[*{_cond_summary(cond) or '(empty rule)'}*]"
         st.markdown(
-            f'<style>.st-key-rule_exp_{i} details{{background:{bg} !important}}</style>',
+            f'<style>.st-key-rule_exp_{i} details{{border-left:6px solid {bg} !important}}</style>',
             unsafe_allow_html=True,
         )
         with st.container(key=f"rule_exp_{i}"):
@@ -552,7 +550,7 @@ def _render_form_name_tab(draft: dict) -> None:
 
     orig_patterns = list(config.get("exclude_patterns", []))
     patterns = list(orig_patterns)
-    st.markdown('<p style="font-size:13px;font-weight:600;color:#383838;margin:0 0 4px 0">Exclude Patterns</p>', unsafe_allow_html=True)
+    st.markdown('<p style="font-size:13px;font-weight:600;color:var(--taste-ink);margin:0 0 4px 0">Exclude Patterns</p>', unsafe_allow_html=True)
     to_delete = None
     for i, pat in enumerate(orig_patterns):
         def _pat_content(i=i, pat=pat):
@@ -687,7 +685,7 @@ def _render_yaml_tab(draft: dict, profiles_dir: Path, name: str) -> None:
     yaml_text = yaml.dump(draft, allow_unicode=True, sort_keys=False)
     # macOS-style terminal header bar
     st.markdown(
-        f'<div style="background:#F4EFEA;border:2px solid #383838;overflow:hidden;">'
+        f'<div style="background:var(--taste-tile);border:1px solid var(--taste-line-strong);overflow:hidden;">'
         f'  <div class="pe-yaml-header">'
         f'    <div class="pe-yaml-dots">'
         f'      <span class="pe-yaml-dot" style="background:#FF5F56"></span>'

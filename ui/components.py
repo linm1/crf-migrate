@@ -123,8 +123,8 @@ def render_page_navigator_inline(total_pages: int, key: str) -> int:
 
     with label_col:
         st.markdown(
-            f'<span style="font-family:\'Aeonik Mono\', ui-monospace, monospace;font-size:13px;'
-            f'color:#818181;white-space:nowrap;">/ {total_pages}</span>',
+            f'<span style="font-size:13px;'
+            f'color:var(--taste-ink-soft);white-space:nowrap;">/ {total_pages}</span>',
             unsafe_allow_html=True,
         )
 
@@ -204,7 +204,6 @@ def render_page_navigator_windowed(total_pages: int, key: str) -> int:
             min-height: 32px !important;
             padding: 0 4px !important;
             font-size: 13px !important;
-            font-family: 'Aeonik Mono', ui-monospace, monospace !important;
             font-weight: 400 !important;
             margin: 0 !important;
             line-height: 32px !important;
@@ -220,11 +219,10 @@ def render_page_navigator_windowed(total_pages: int, key: str) -> int:
             align-items: center !important;
             letter-spacing: 0 !important;
         }}
-        /* Active page button: dark fill — target by Streamlit key class directly */
-        .st-key-{key}_pg{current} button {{
-            background: #383838 !important;
-            color: #FFFFFF !important;
-            border: 2px solid #383838 !important;
+        /* Active page button: dark fill. .stApp/.stButton outrank the theme's pill rule */
+        .stApp .st-key-{key}_pg{current} .stButton button {{
+            background: var(--taste-ink) !important;
+            color: var(--taste-ground) !important;
             font-weight: 400 !important;
         }}
         </style>""",
@@ -466,12 +464,12 @@ def render_annotation_row(
     row_html = f"""
     <div style="
         display:flex; align-items:center; gap:12px;
-        background:#FFFFFF;
-        border:2px solid #000000;
+        background:var(--taste-raised);
+        border:1px solid var(--taste-line-strong);
         padding:0 16px;
         height:64px;
         margin-bottom:8px;
-        border-radius:2px;
+        border-radius:8px;
     ">
         <div style="
             min-width:36px; height:22px;
@@ -481,10 +479,10 @@ def render_annotation_row(
             color:{chip_text};
         ">{domain_label}</div>
         <div style="flex:1; overflow:hidden;">
-            <div style="font-family:'Aeonik Mono', ui-monospace, monospace;font-size:13px;font-weight:600;
-                        color:#383838;white-space:nowrap;overflow:hidden;
+            <div style="font-size:13px;font-weight:600;
+                        color:var(--taste-ink);white-space:nowrap;overflow:hidden;
                         text-overflow:ellipsis;">{title}</div>
-            <div style="font-family:'Aeonik Mono', ui-monospace, monospace;font-size:11px;color:#818181;
+            <div style="font-size:11px;color:var(--taste-ink-soft);
                         white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
                         margin-top:2px;">{subtitle}</div>
         </div>
@@ -508,9 +506,9 @@ def render_confidence_badge(confidence: float) -> None:
     fill_width = int(confidence * 64)
     st.markdown(
         f'<span style="display:inline-flex;flex-direction:column;align-items:center;gap:3px;vertical-align:middle">'
-        f'<span style="font-size:11px;font-weight:700;color:#383838">{confidence:.0%}</span>'
-        f'<span style="display:inline-block;width:64px;height:6px;background:#f4efea">'
-        f'<span style="display:block;width:{fill_width}px;height:6px;background:#383838"></span>'
+        f'<span style="font-size:11px;font-weight:700;color:var(--taste-ink)">{confidence:.0%}</span>'
+        f'<span style="display:inline-block;width:64px;height:6px;background:var(--taste-line-strong)">'
+        f'<span style="display:block;width:{fill_width}px;height:6px;background:var(--taste-ink)"></span>'
         f'</span>'
         f'</span>',
         unsafe_allow_html=True,
@@ -547,6 +545,27 @@ def get_page_dims_from_pdf(pdf_path: Path) -> dict[int, tuple[float, float]]:
             page = doc[i]
             dims[i + 1] = (page.rect.width, page.rect.height)
         return dims
+    finally:
+        doc.close()
+
+
+def render_page_with_box(pdf_path: Path, page_num: int, rect: list[float], width_px: int = 480) -> bytes | None:
+    """PNG of one page with `rect` outlined, or None if the page can't be shown.
+
+    Draws on an in-memory copy; the file is never saved.
+    """
+    try:
+        doc = fitz.open(str(pdf_path))
+    except (RuntimeError, OSError):  # missing or damaged PDF: show no preview, keep the drawer usable
+        return None
+    try:
+        if not 1 <= page_num <= doc.page_count:
+            return None
+        page = doc[page_num - 1]
+        if len(rect) == 4 and rect[2] > rect[0] and rect[3] > rect[1]:
+            page.draw_rect(fitz.Rect(rect), color=(0.84, 0.1, 0.13), width=1.5)
+        zoom = width_px / page.rect.width
+        return page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False).tobytes("png")
     finally:
         doc.close()
 
