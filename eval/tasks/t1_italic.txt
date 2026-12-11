@@ -1,0 +1,5 @@
+In category-driven style mode (profile `style_defaults.use_source_style: false`), annotations with category `not_submitted` must be written to the output PDF in italic so reviewers can spot them.
+
+Make this configurable per profile with a boolean `style_defaults.not_submitted_italic` (default `true`). When `use_source_style` is `true`, behaviour must not change. The italic must render correctly in Adobe Acrobat and in Kofax Power PDF, including after a user moves or resizes the annotation.
+
+Add tests for the new behaviour. Do not ask questions; make reasonable decisions and finish the task. Leave the full test suite passing.
