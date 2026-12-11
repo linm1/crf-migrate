@@ -1471,7 +1471,11 @@ def resolve_arrows(
             continue
 
         parent_match = annot_id_to_match.get(arrow.tail_annotation_id)
-        if parent_match is None or parent_match.field_id is None:
+        # position_only parents have no field but a real placement; once
+        # approved and written they keep their arrows (writer gates on D5).
+        if parent_match is None or (
+            parent_match.field_id is None and parent_match.match_type != "position_only"
+        ):
             results.append(_unresolved_arrow_match(arrow.arrow_id))
             continue
 
@@ -1503,6 +1507,13 @@ def resolve_arrows(
             if not (b[2] < px0 or b[0] > px1 or b[3] < py0 or b[1] > py1)
         ]
         hit = _best_fuzzy_block(query, in_field_blocks, threshold)
+        # A label repeated elsewhere on the page (e.g. "Yes") may be the real
+        # destination of a long connector: let position-aware Pass C decide.
+        if hit is not None and sum(
+            fuzz.token_sort_ratio(query, b[4].strip()) >= hit[0] - _ARROW_FUZZY_TIE_EPSILON
+            for b in blocks
+        ) > 1:
+            hit = None
         if hit is not None:
             score, rect = hit
             results.append(ArrowMatch(

@@ -616,3 +616,24 @@ class TestTransformedProximityHelperGuards:
         match = _match(target_rect=[100.0, 100.0, 150.0, 120.0], target_page=1)
         parent = _annot(rect=[100.0, 100.0, 150.0, 120.0])
         assert _resolve_transformed_proximity(arrow, match, parent, [], []) is None
+
+
+class TestCodexPrReview:
+    def test_approved_position_only_parent_keeps_its_arrow(self, tmp_path):
+        target = _make_target_pdf(tmp_path / "t.pdf", [("Yes", (60.0, 95.0))])
+        match = MatchRecord(
+            annotation_id="annot-1", field_id=None, match_type="position_only",
+            confidence=0.5, target_rect=[50.0, 80.0, 200.0, 100.0],
+            target_page=1, status="approved",
+        )
+        result = resolve_arrows([_arrow(head_text="Yes")], [match], [], target, _profile())
+        assert result[0].head_match_method == "fuzzy_in_field"
+        assert result[0].target_field_id is None
+
+    def test_label_repeated_on_page_is_not_taken_from_the_parent_area(self, tmp_path):
+        # One "Yes" next to the parent, the arrow's real "Yes" far below.
+        target = _make_target_pdf(
+            tmp_path / "t.pdf", [("Yes", (60.0, 95.0)), ("Yes", (60.0, 400.0))]
+        )
+        result = resolve_arrows([_arrow(head_text="Yes")], [_match()], [], target, _profile())
+        assert result[0].head_match_method != "fuzzy_in_field"
