@@ -1,6 +1,6 @@
 """Design system for the Streamlit shell.
 
-The :root token block is copied verbatim from taste/nothing-playground/index.html.
+The :root token block holds the design tokens (light ground, one yellow accent, mono + serif type).
 Injected last in app.py so it overrides the page-scoped legacy CSS (same !important, later wins).
 """
 import streamlit as st
@@ -71,28 +71,33 @@ _COMPONENTS = """
 }
 .stApp [data-testid="stMetric"] { background: var(--taste-tile); border-radius: var(--taste-radius) !important; padding: 12px 16px; }
 .stApp [data-testid="stMetricLabel"] p { font: 400 12px/17px var(--taste-mono) !important; text-transform: uppercase; color: var(--taste-ink-soft) !important; }
+.stApp [data-testid="stMetricValue"], .stApp [data-testid="stMetricValue"] * { color: var(--taste-ink) !important; }
 
 /* pills: secondary = raised/white, primary = the one yellow */
-.stApp .stButton > button, .stApp .stDownloadButton > button, .stApp .stFormSubmitButton > button,
-.stApp [data-testid="stFileUploaderDropzone"] button, .stApp [data-testid="stPopover"] > button {
-  min-height: 32px; height: auto; padding: 0 16px !important; border: 0 !important; border-radius: 9999px !important;
+.stApp .stButton button, .stApp .stDownloadButton button, .stApp .stFormSubmitButton > button,
+.stApp [data-testid="stFileUploaderDropzone"] button, .stApp [data-testid="stPopover"] button {
+  min-height: 32px; height: auto; padding: 0 12px !important; border: 0 !important; border-radius: 9999px !important;
   background: var(--taste-raised) !important; color: var(--taste-ink) !important; text-transform: none !important;
   font: 500 14px/20px var(--taste-mono) !important; letter-spacing: 0 !important; transform: none !important;
   transition: all .15s var(--taste-ease);
 }
-.stApp .stButton > button p, .stApp .stDownloadButton > button p {
+.stApp .stButton button p, .stApp .stDownloadButton button p {
   font: 500 14px/20px var(--taste-mono) !important; text-transform: none !important; letter-spacing: 0 !important; color: inherit !important;
 }
-.stApp .stButton > button[kind="primary"], .stApp .stFormSubmitButton > button[kind="primaryFormSubmit"],
-.stApp .stDownloadButton > button[kind="primary"] {
+/* labels sit in a markdown wrapper that would otherwise take the page ink, not the button's */
+.stApp :is(.stButton, .stDownloadButton, [data-testid="stPopover"]) button [data-testid="stMarkdownContainer"] { color: inherit !important; }
+.stApp .stButton button[kind="primary"], .stApp .stFormSubmitButton > button[kind="primaryFormSubmit"],
+.stApp .stDownloadButton button[kind="primary"] {
   background: var(--taste-accent) !important; color: #1c1c1c !important;
 }
-.stApp .stButton > button:hover:not(:disabled), .stApp .stDownloadButton > button:hover:not(:disabled) {
+.stApp .stButton button:hover:not(:disabled), .stApp .stDownloadButton button:hover:not(:disabled) {
   background: var(--taste-hov) !important; color: var(--taste-ink) !important;
 }
-.stApp .stButton > button[kind="primary"]:hover:not(:disabled) { background: var(--taste-ink) !important; color: var(--taste-accent) !important; }
-.stApp .stButton > button:active:not(:disabled) { filter: brightness(.94); }
-.stApp .stButton > button:disabled { opacity: .45; cursor: not-allowed; }
+.stApp .stButton button[kind="primary"]:hover:not(:disabled) { background: var(--taste-ink) !important; color: var(--taste-accent) !important; }
+.stApp .stButton button:active:not(:disabled) { filter: brightness(.94); }
+/* short toolbar labels (Duplicate, Export CSV ...) stay on one line */
+.stApp :is(.st-key-p1_export_btn, .st-key-p2_export_btn, .st-key-p3_export_btn, .st-key-pe_dup, .st-key-pe_imp_toggle, .st-key-pe_save_top, .st-key-p4_download_btn) button p { white-space: nowrap; }
+.stApp .stButton button:disabled { opacity: .45; cursor: not-allowed; }
 .stApp :is(button, [role="tab"], a, input, textarea, [role="switch"], [role="slider"]):focus-visible,
 .stApp [data-baseweb="select"] :focus-visible { outline: 2px solid var(--taste-ink) !important; outline-offset: 2px; }
 
@@ -104,6 +109,7 @@ _COMPONENTS = """
 .stApp [data-baseweb="input"] input, .stApp [data-baseweb="textarea"] textarea, .stApp [data-baseweb="select"] * {
   color: var(--taste-ink) !important; font: 400 14px/20px var(--taste-mono) !important; background: transparent !important;
 }
+.stApp [data-baseweb="select"] [data-baseweb="tag"] * { color: inherit !important; }
 .stApp [data-baseweb="input"]:hover, .stApp [data-baseweb="textarea"]:hover, .stApp [data-baseweb="select"] > div:hover { border-color: var(--taste-line-strong) !important; }
 .stApp [data-baseweb="input"]:focus-within, .stApp [data-baseweb="textarea"]:focus-within { border-color: var(--taste-ink) !important; }
 .stApp [data-testid="stWidgetLabel"] p, .stApp label p { font: 400 12px/17px var(--taste-mono) !important; text-transform: uppercase; color: var(--taste-ink-soft) !important; }
@@ -119,6 +125,7 @@ _COMPONENTS = """
   font: 400 12px/1 var(--taste-mono) !important; color: var(--taste-ink-soft) !important; text-transform: none !important;
 }
 .stApp div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] { background: var(--taste-ink) !important; color: var(--taste-ground) !important; font-weight: 500 !important; }
+.stApp div[data-testid="stTabs"] button[role="tab"] * { color: inherit !important; font: inherit !important; }
 .stApp div[data-testid="stTabs"] [data-baseweb="tab-highlight"], .stApp div[data-testid="stTabs"] [data-baseweb="tab-border"] { display: none !important; }
 .stApp div[data-testid="stTabs"] > div[role="tabpanel"] > div[data-testid="stVerticalBlock"] {
   background: var(--taste-raised); border: 1px solid var(--taste-line); border-radius: var(--taste-radius) !important; padding: 16px 20px; margin-top: 8px;
@@ -128,6 +135,10 @@ _COMPONENTS = """
 .stApp [data-testid="stAlert"], .stApp div[data-testid="stNotification"] {
   background: var(--taste-tile) !important; border: 1px solid var(--taste-line) !important; border-radius: 8px !important; color: var(--taste-ink) !important;
 }
+/* Streamlit-native text that otherwise keeps the light theme's colours */
+.stApp [data-testid="stFileUploader"] { color: var(--taste-ink); }
+.stApp [data-testid="stFileUploader"] :is(span, small, div) { color: inherit !important; }
+.stApp details summary em { color: var(--taste-ink-soft) !important; }
 .stApp [data-testid="stAlert"] p { color: var(--taste-ink) !important; }
 .stApp div[data-testid="stNotification"][kind="error"], .stApp .stException, .stApp [data-testid="stAlert"]:has([data-testid="stAlertContentError"]) { border-left: 3px solid var(--taste-alert) !important; }
 .stApp [role="progressbar"] > div > div { background: var(--taste-accent) !important; }
@@ -139,14 +150,15 @@ _COMPONENTS = """
 .stApp .pe-help-text, .stApp .pe-sidebar-label { font: 400 12px/17px var(--taste-mono) !important; color: var(--taste-ink-soft) !important; text-transform: uppercase; letter-spacing: 0 !important; }
 /* sidebar titles/captions stay legible on the tile ground in both themes */
 section[data-testid="stSidebar"] :is(h1, h2, h3, h4, h5, h6, label p, [data-testid="stCaptionContainer"]) { color: var(--taste-ink) !important; }
-section[data-testid="stSidebar"] .stButton > button p { color: inherit !important; }
+section[data-testid="stSidebar"] .stButton button p { color: inherit !important; }
 .stApp .pe-field-label, .stApp .pe-sidebar-current { font: 500 14px/20px var(--taste-mono) !important; color: var(--taste-ink) !important; }
 
 /* sidebar */
 section[data-testid="stSidebar"] { background: var(--taste-tile) !important; border-right: 1px solid var(--taste-line); }
-section[data-testid="stSidebar"] .stButton > button { justify-content: flex-start; width: 100%; background: transparent !important; }
-section[data-testid="stSidebar"] .stButton > button:hover:not(:disabled) { background: var(--taste-hov) !important; }
-section[data-testid="stSidebar"] .stButton > button[kind="primary"] { background: var(--taste-accent) !important; color: #1c1c1c !important; }
+section[data-testid="stSidebar"] .stButton button { justify-content: flex-start; width: 100%; background: transparent !important; }
+section[data-testid="stSidebar"] .stButton button:hover:not(:disabled) { background: var(--taste-hov) !important; }
+section[data-testid="stSidebar"] .stButton button[kind="primary"],
+.stApp section[data-testid="stSidebar"] .stButton button[kind="primary"]:hover:not(:disabled) { background: var(--taste-accent) !important; color: #1c1c1c !important; }
 .ui-brand { font: 500 20px/18px var(--taste-dot); letter-spacing: .02em; color: var(--taste-ink); display: flex; align-items: center; gap: 10px; padding: 8px 0; }
 .ui-brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--taste-alert); flex: none; }
 .ui-brand img { width: 28px; height: 28px; border-radius: 50%; background: #000; }

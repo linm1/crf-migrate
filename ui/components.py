@@ -549,6 +549,21 @@ def get_page_dims_from_pdf(pdf_path: Path) -> dict[int, tuple[float, float]]:
         doc.close()
 
 
+def render_page_with_box(pdf_path: Path, page_num: int, rect: list[float], width_px: int = 480) -> bytes | None:
+    """PNG of one page with `rect` outlined. Draws on an in-memory copy; the file is never saved."""
+    doc = fitz.open(str(pdf_path))
+    try:
+        if not 1 <= page_num <= doc.page_count:
+            return None
+        page = doc[page_num - 1]
+        if len(rect) == 4 and rect[2] > rect[0] and rect[3] > rect[1]:
+            page.draw_rect(fitz.Rect(rect), color=(0.84, 0.1, 0.13), width=1.5)
+        zoom = width_px / page.rect.width
+        return page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False).tobytes("png")
+    finally:
+        doc.close()
+
+
 def get_pdf_page_count(pdf_path: Path) -> int:
     """Return total page count of a PDF."""
     doc = fitz.open(str(pdf_path))

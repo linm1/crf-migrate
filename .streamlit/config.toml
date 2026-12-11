@@ -1,7 +1,7 @@
 [theme]
 base = "light"
 
-# Design tokens (taste/nothing-playground/index.html); dark mode is toggled in-app via ui/theme.py
+# Design tokens mirror ui/theme.py; dark mode is toggled in-app via ui/theme.py
 primaryColor = "#ffc700"              # accent — the one yellow
 backgroundColor = "#f2f2f2"           # ground
 secondaryBackgroundColor = "#e3e3e3"  # tile

@@ -20,6 +20,7 @@ from ui.components import (
     render_confidence_badge,
     render_match_type_badge,
     render_page_navigator_windowed,
+    render_page_with_box,
 )
 from ui.loader import clear_loader, loader_html
 from ui.style_helpers import build_centered_icon_button_css
@@ -895,6 +896,37 @@ def _render_drawer_field_picker(
     return chosen_field_id
 
 
+def _render_pair_preview(
+    m: MatchRecord,
+    annot: AnnotationRecord,
+    chosen: FieldRecord | None,
+    field_by_id: dict[str, FieldRecord],
+) -> None:
+    """Source page with the annotation boxed, beside the target page with its placement boxed.
+
+    A picked field shows where Confirm would place the annotation (same compute_target_rect call).
+    """
+    source_path = st.session_state.get("source_pdf_path")
+    target_path = st.session_state.get("target_pdf_path")
+    if chosen is not None:
+        target_page = chosen.page
+        target_rect = compute_target_rect(annot, chosen, list(field_by_id.values()))
+    else:
+        target_page, target_rect = m.target_page, m.target_rect
+    panes = (
+        ("Source", source_path, annot.page, annot.rect),
+        ("Target (picked field)" if chosen else "Target", target_path, target_page, target_rect),
+    )
+    for col, (label, path, page, rect) in zip(st.columns(2), panes):
+        with col:
+            st.markdown(f'<div style="{_LABEL_STYLE}">{label} · p.{page or "—"}</div>', unsafe_allow_html=True)
+            png = render_page_with_box(path, page, rect) if path and page else None
+            if png:
+                st.image(png, use_container_width=True)
+            else:
+                st.caption("No page to show.")
+
+
 def _render_drawer_panel(
     m: MatchRecord,
     annot: AnnotationRecord,
@@ -932,9 +964,11 @@ def _render_drawer_panel(
     # ── Annotation context (simplified) ──
     _render_annotation_detail(m, annot, field_by_id)
 
-    # ── Skip / Confirm — immediately below annotation, before suggestions ──
     # chosen_field_id read from session state here so Confirm can be enabled/disabled
     chosen_field_id: str | None = st.session_state.get("_p3_drawer_selected", {}).get(m.annotation_id)
+    _render_pair_preview(m, annot, field_by_id.get(chosen_field_id) if chosen_field_id else None, field_by_id)
+
+    # ── Skip / Confirm — immediately below annotation, before suggestions ──
     skip_col, confirm_col = st.columns([1, 1])
     with skip_col:
         if st.button("Skip", key=f"p3_drawer_skip_{m.annotation_id}", use_container_width=True):

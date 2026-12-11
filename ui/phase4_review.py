@@ -1,4 +1,5 @@
 """Phase 4: Output generation UI."""
+import json
 import threading
 import time
 from pathlib import Path
@@ -43,7 +44,34 @@ def render_phase4() -> None:
 
     output_pdf_path = st.session_state.get("output_pdf_path")
     if output_pdf_path and output_pdf_path.exists():
+        _render_qc_summary(st.session_state.get("qc_report"))
         _render_pdf_preview(output_pdf_path)
+
+
+def _render_qc_summary(qc_report: dict | None) -> None:
+    """Counts from the QC report of the last Generate, plus the report itself as JSON."""
+    if not qc_report:
+        return
+
+    def _n(value) -> int:
+        return len(value) if isinstance(value, list) else int(value or 0)
+
+    counts = [
+        ("Written", qc_report.get("written")),
+        ("Skipped", qc_report.get("skipped")),
+        ("Unmatched", qc_report.get("unmatched_annotation_ids")),
+        ("Still re-pairing", qc_report.get("re_pairing_annotation_ids")),
+        ("Placement adjusted", qc_report.get("placement_adjusted_ids")),
+    ]
+    for col, (label, value) in zip(st.columns(len(counts)), counts):
+        col.metric(label, _n(value))
+    st.download_button(
+        "Download QC report (JSON)",
+        data=json.dumps(qc_report, indent=2),
+        file_name="qc_report.json",
+        mime="application/json",
+        key="p4_qc_download_btn",
+    )
 
 
 # ---------------------------------------------------------------------------

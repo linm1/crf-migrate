@@ -128,9 +128,9 @@ st.markdown(
     .st-key-p3_csv_upload [data-testid="stFileUploaderDropzone"] > span {
         width: 100% !important;
     }
-    .st-key-p1_csv_upload [data-testid="stFileUploaderDropzone"] button,
-    .st-key-p2_csv_upload [data-testid="stFileUploaderDropzone"] button,
-    .st-key-p3_csv_upload [data-testid="stFileUploaderDropzone"] button {
+    .stApp .st-key-p1_csv_upload [data-testid="stFileUploaderDropzone"] button,
+    .stApp .st-key-p2_csv_upload [data-testid="stFileUploaderDropzone"] button,
+    .stApp .st-key-p3_csv_upload [data-testid="stFileUploaderDropzone"] button {
         width: 100% !important;
         padding: 0.25rem 0.75rem !important;
         height: 38px !important;
@@ -173,7 +173,7 @@ st.markdown(
 _inject_phase3_css()
 _inject_phase4_css()
 _inject_pe_css()
-inject_theme()  # last: overrides every legacy rule above with the Nothing tokens
+inject_theme()  # last: overrides every legacy rule above with the design tokens
 
 # ---------------------------------------------------------------------------
 # Session state initialization
