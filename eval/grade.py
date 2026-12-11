@@ -49,7 +49,7 @@ for v in ['Visit 3 - Day 15', 'Unscheduled Visit', 'Screening']:
 
 
 def sh(cmd, cwd, timeout=900, env=None):
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env, shell=isinstance(cmd, str))
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env, shell=isinstance(cmd, str))
 
 
 def baseline_dumps(path: Path):
