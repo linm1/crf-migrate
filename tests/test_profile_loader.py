@@ -284,7 +284,7 @@ class TestArrowsConfig:
         assert profile.arrows is not None
         assert profile.arrows.enabled is True
         assert profile.arrows.tail_snap_radius_pt == 12.0
-        assert profile.arrows.head_text_search_radius_pt == 60.0
+        assert profile.arrows.head_text_search_radius_pt == 80.0
         assert profile.arrows.head_fuzzy_threshold == 0.85
         assert profile.arrows.size_similarity_tolerance == 0.20
         assert profile.arrows.tail_tie_epsilon_pt == 0.5

@@ -66,6 +66,12 @@ def _render_qc_summary(qc_report: dict | None) -> None:
     ]
     for col, (label, value) in zip(st.columns(len(counts)), counts):
         col.metric(label, _n(value))
+    if qc_report.get("arrows_total"):
+        st.caption(
+            f"Arrows: {_n(qc_report.get('arrows_written'))} written · "
+            f"{_n(qc_report.get('arrows_skipped'))} skipped · "
+            f"{_n(qc_report.get('arrow_review_recommended_ids'))} to review"
+        )
     st.download_button(
         "Download QC report (JSON)",
         data=json.dumps(qc_report, indent=2),

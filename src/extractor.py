@@ -666,31 +666,74 @@ def _line_vertices(annot: fitz.Annot) -> list[tuple[float, float]]:
     return result
 
 
+_HEAD_ROW_TOLERANCE_PT = 4.0   # vertical slack for "the block is on the point's row"
+_HEAD_OFF_ROW_REACH_PT = 12.0  # box-edge reach when no text shares the point's row
+
+
+def _rect_edge_dist(point: tuple[float, float], rect) -> float:
+    """Distance from *point* to the nearest edge of *rect* (0 when inside)."""
+    dx = max(rect[0] - point[0], 0.0, point[0] - rect[2])
+    dy = max(rect[1] - point[1], 0.0, point[1] - rect[3])
+    return (dx * dx + dy * dy) ** 0.5
+
+
+def _vertical_gap(y: float, rect) -> float:
+    return max(rect[1] - y, 0.0, y - rect[3])
+
+
 def _nearest_text_block_to_point(
     point: tuple[float, float],
     blocks: list[TextBlock],
     radius: float,
 ) -> tuple[str, tuple[float, float, float, float] | None]:
-    """Return (text, rect) of the nearest annotation-free text block to *point*.
+    """Return (text, rect) of the text block the arrowhead at *point* refers to.
 
-    Distance is measured from *point* to the block's center. Operates on
-    TextBlock dicts (as returned by pdf_utils.get_text_blocks on a clean
-    page, plan D3) — not raw fitz page.get_text("blocks") tuples, which can
-    anchor a head to FreeText annotation content instead of printed CRF text.
+    Stacked options have unequal label widths and annotators drop arrowheads
+    in the blank space right of them, so center distance snaps short labels to
+    the longer neighbour on the next row. Instead: prefer blocks whose
+    vertical band contains the point's y (+/- _HEAD_ROW_TOLERANCE_PT) and take
+    the smallest vertical gap then point-to-box-edge distance within *radius*;
+    with no usable text on the row, only a block within _HEAD_OFF_ROW_REACH_PT
+    of its edge counts —
+    otherwise no head (the arrow resolves unresolved and is flagged in QC).
+
+    Operates on TextBlock dicts (pdf_utils.get_text_blocks on a clean page,
+    plan D3), not raw page.get_text("blocks") tuples, which can anchor a head
+    to FreeText annotation content instead of printed CRF text.
     """
-    best_text = ""
-    best_rect: tuple[float, float, float, float] | None = None
-    best_dist = radius
-    for block in blocks:
-        rect = block["rect"]
-        cx = (rect[0] + rect[2]) / 2.0
-        cy = (rect[1] + rect[3]) / 2.0
-        dist = ((point[0] - cx) ** 2 + (point[1] - cy) ** 2) ** 0.5
-        if dist < best_dist:
-            best_dist = dist
-            best_text = block["text"].strip()
-            best_rect = (float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3]))
-    return best_text, best_rect
+    tol = _HEAD_ROW_TOLERANCE_PT
+    same_row = [
+        b for b in blocks
+        if b["rect"][1] - tol <= point[1] <= b["rect"][3] + tol
+    ]
+    # Rows: vertical gap first (a point just below a label's band must still
+    # belong to that label, not the wider neighbour whose tolerance band it
+    # also falls in), then box-edge distance.
+    best = min(
+        same_row,
+        key=lambda b: (_vertical_gap(point[1], b["rect"]), _rect_edge_dist(point, b["rect"])),
+        default=None,
+    )
+    if best is None or _rect_edge_dist(point, best["rect"]) > radius:
+        # Nothing usable on the row: only a block hugging the point counts.
+        best = min(blocks, key=lambda b: _rect_edge_dist(point, b["rect"]), default=None)
+        if best is None or _rect_edge_dist(point, best["rect"]) > _HEAD_OFF_ROW_REACH_PT:
+            return "", None
+    rect = best["rect"]
+    return best["text"].strip(), (float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3]))
+
+
+def _stroke_to_rgb(stroke) -> tuple[float, float, float]:
+    """Normalize a PDF /C stroke array (1=gray, 3=RGB, 4=CMYK) to RGB; black if absent."""
+    c = [float(v) for v in (stroke or ())]
+    if len(c) == 1:
+        return (c[0], c[0], c[0])
+    if len(c) == 3:
+        return (c[0], c[1], c[2])
+    if len(c) == 4:
+        k = 1.0 - c[3]
+        return ((1.0 - c[0]) * k, (1.0 - c[1]) * k, (1.0 - c[2]) * k)
+    return (0.0, 0.0, 0.0)
 
 
 def _dedup_arrows(
@@ -791,8 +834,7 @@ def extract_arrows(
                 )
 
                 colors = annot.colors or {}
-                stroke = colors.get("stroke") or [0.0, 0.0, 0.0]
-                stroke_color = (float(stroke[0]), float(stroke[1]), float(stroke[2]))
+                stroke_color = _stroke_to_rgb(colors.get("stroke"))
 
                 raw_candidates.append({
                     "page": page_num,
@@ -846,7 +888,8 @@ def extract_arrows(
                 if not head_text:
                     qc_issues.append(
                         f"Page {page_num}: arrow head at {head_vertex} has no text "
-                        f"within {arrow_cfg.head_text_search_radius_pt}pt — kept "
+                        f"on its row within {arrow_cfg.head_text_search_radius_pt}pt "
+                        f"or hugging it within {_HEAD_OFF_ROW_REACH_PT}pt — kept "
                         "unresolved (head_text='')."
                     )
 

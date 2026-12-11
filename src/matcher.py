@@ -21,6 +21,7 @@ import numpy as np
 from rapidfuzz import fuzz
 
 from src.models import AnnotationRecord, ArrowMatch, ArrowRecord, FieldRecord, MatchRecord
+from src.pdf_utils import get_text_blocks
 from src.profile_models import Profile
 
 try:
@@ -1173,6 +1174,10 @@ def _point_dist(p, q) -> float:
     return math.hypot(p[0] - q[0], p[1] - q[1])
 
 
+def _rects_overlap(a, b) -> bool:
+    return not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
+
+
 def _transform_head_point(
     head_vertex: tuple[float, float],
     source_rect: list[float],
@@ -1221,25 +1226,42 @@ def _resolve_transformed_proximity(
 
     mapped = _transform_head_point(arrow.head_vertex, source_rect, target_rect)
 
-    # Rank all target candidates (fields + text blocks) by distance from the
-    # mapped point; retain winner + nearest runner-up for the margin guard.
-    candidates: list[tuple[float, tuple[float, float, float, float], str]] = []
+    # Candidates (fields + text blocks) compatible with head_text, nearest to
+    # the mapped point first. Text compatibility is filtered BEFORE the margin
+    # guard, and a candidate of the OTHER kind (field vs text block) overlapping
+    # the winner is the same item seen twice — not a competing runner-up. Two
+    # overlapping fields (or two blocks) stay real near-ties.
+    query = arrow.head_text.strip()
+    raw: list[tuple[float, tuple[float, float, float, float], str, bool]] = []
     for f in page_fields:
-        candidates.append((_point_dist(mapped, _rect_center(f.rect)), tuple(f.rect), f.label))
+        raw.append((_point_dist(mapped, _rect_center(f.rect)), tuple(f.rect), f.label, True))
     for b in blocks:
         rect = (b[0], b[1], b[2], b[3])
-        candidates.append((_point_dist(mapped, _rect_center(rect)), rect, b[4]))
+        raw.append((_point_dist(mapped, _rect_center(rect)), rect, b[4], False))
+    candidates = [
+        (d, r, fuzz.token_sort_ratio(query, t.strip()), is_field)
+        for d, r, t, is_field in raw
+    ]
+    # Only in-radius, text-compatible candidates compete. Best text match wins
+    # (stacked options like "Abnormal, CS" / "Abnormal, not CS" are
+    # near-compatible, and the nearest-by-center one can be the wrong row);
+    # distance breaks text-equal ties and drives the margin guard.
+    candidates = sorted(
+        (
+            c for c in candidates
+            if c[2] >= _ARROW_TRANSFORM_TEXT_THRESHOLD and c[0] <= _ARROW_TRANSFORM_RADIUS_PT
+        ),
+        key=lambda c: (-c[2], c[0]),
+    )
     if not candidates:
         return None
-    candidates.sort(key=lambda c: c[0])
 
-    win_dist, win_rect, win_text = candidates[0]
-    if win_dist > _ARROW_TRANSFORM_RADIUS_PT:
-        return None
-    text_sim = fuzz.token_sort_ratio(arrow.head_text.strip(), win_text.strip())
-    if text_sim < _ARROW_TRANSFORM_TEXT_THRESHOLD:
-        return None
-    if len(candidates) > 1 and candidates[1][0] - win_dist < _ARROW_TRANSFORM_MARGIN_PT:
+    win_dist, win_rect, text_sim, win_is_field = candidates[0]
+    runners = sorted(
+        c[0] for c in candidates[1:]
+        if c[2] == text_sim and not (c[3] != win_is_field and _rects_overlap(win_rect, c[1]))
+    )
+    if runners and runners[0] - win_dist < _ARROW_TRANSFORM_MARGIN_PT:
         return None
 
     return ArrowMatch(
@@ -1409,10 +1431,12 @@ def resolve_arrows(
         for page_index in range(page_count):
             page_num = page_index + 1
             page = doc[page_index]
+            # Span-level blocks (same source extract_arrows uses for head_text):
+            # page.get_text("blocks") glues radio glyphs onto labels ("No\n○").
             page_blocks_cache[page_num] = [
-                (float(b[0]), float(b[1]), float(b[2]), float(b[3]), b[4])
-                for b in page.get_text("blocks")
-                if b[6] == 0  # text blocks only
+                (float(b["rect"][0]), float(b["rect"][1]),
+                 float(b["rect"][2]), float(b["rect"][3]), b["text"])
+                for b in get_text_blocks(page)
             ]
     finally:
         doc.close()

@@ -466,26 +466,31 @@ def _write_single_arrow(
     source_annot = annot_by_id.get(arrow.tail_annotation_id)
     source_annot_rect = tuple(source_annot.rect) if source_annot is not None else tuple(target_annot_rect)
 
+    # other_endpoint must be in TARGET space (the boxes below are target
+    # boxes): the head's placed box center, and for the head the placed tail.
+    head_target_rect = arrow_match.head_target_rect
     tail_pt = hybrid_endpoint_placement(
         source_box=source_annot_rect,
         source_point=arrow.tail_vertex,
         target_box=tuple(target_annot_rect),
-        other_endpoint=arrow.head_vertex,
+        other_endpoint=(
+            (head_target_rect[0] + head_target_rect[2]) / 2.0,
+            (head_target_rect[1] + head_target_rect[3]) / 2.0,
+        ),
         size_similarity_tolerance=profile.arrows.size_similarity_tolerance,
     )
 
-    head_target_rect = arrow_match.head_target_rect
     if arrow.head_source_rect is not None:
         head_pt = hybrid_endpoint_placement(
             source_box=arrow.head_source_rect,
             source_point=arrow.head_vertex,
             target_box=head_target_rect,
-            other_endpoint=arrow.tail_vertex,
+            other_endpoint=tail_pt,
             size_similarity_tolerance=profile.arrows.size_similarity_tolerance,
         )
     else:
         head_pt = edge_midpoint_from_direction(
-            other_endpoint=arrow.tail_vertex,
+            other_endpoint=tail_pt,
             target_box=head_target_rect,
         )
 
@@ -499,8 +504,10 @@ def _write_single_arrow(
     a.set_colors(stroke=list(style.stroke_color))
     a.set_border(width=style.width, dashes=list(style.dashes))
     a.set_line_ends(style.tail_line_end, style.head_line_end)
-    a.update(opacity=style.opacity)
+    # Dashes must be patched BEFORE update(): update() regenerates /AP/N from
+    # /BS, so a later patch leaves the appearance stream solid.
     _patch_line_dashes(doc, a, style.width, style.dashes)
+    a.update(opacity=style.opacity)
 
     return True, None
 
@@ -517,10 +524,8 @@ def _patch_line_dashes(
     for Line annotations — it writes /BS << /W .. /S /S >> with no /D key at
     all (verified: /BS dict inspected immediately after set_border() has no
     /D entry). This patches the dict-level style so annot.border["dashes"]
-    round-trips correctly after save/reopen; it does not touch the AP
-    stream, so whether Adobe/Kofax render the dash pattern visually is a
-    separate, human-verification concern (see
-    docs/unknowns/arrow-connector-migration/implementation-notes.md).
+    round-trips correctly after save/reopen. Call it BEFORE annot.update() so the regenerated /AP/N carries
+    the dash operator (see _write_single_arrow).
 
     Line-only — never touches the FreeText /BS or AP-stream machinery.
     """
@@ -556,6 +561,7 @@ def _write_arrows(
     written = 0
     skipped = 0
     skipped_ids: list[dict] = []
+    written_ids: set[str] = set()
 
     for arrow_match in arrow_matches:
         arrow = arrows_by_id.get(arrow_match.arrow_id)
@@ -573,6 +579,7 @@ def _write_arrows(
 
         if was_written:
             written += 1
+            written_ids.add(arrow_match.arrow_id)
         else:
             skipped += 1
             skipped_ids.append({"arrow_id": arrow_match.arrow_id, "reason": reason})
@@ -587,7 +594,8 @@ def _write_arrows(
         for method in ("fuzzy_in_field", "transformed_proximity", "fuzzy_on_page", "unresolved")
     }
     arrow_review_recommended_ids = [
-        am.arrow_id for am in arrow_matches if am.head_match_method == "fuzzy_on_page"
+        am.arrow_id for am in arrow_matches
+        if am.head_match_method == "fuzzy_on_page" and am.arrow_id in written_ids
     ]
 
     return {
