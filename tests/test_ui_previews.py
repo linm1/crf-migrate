@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import fitz
+
 from ui.components import render_page_with_box
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample_acrf.pdf"
@@ -22,8 +24,28 @@ def test_render_page_with_box_out_of_range_page_returns_none():
     assert render_page_with_box(FIXTURE, 999, [0, 0, 1, 1]) is None
 
 
-def test_render_page_with_box_ignores_empty_rect():
-    assert render_page_with_box(FIXTURE, 1, [0, 0, 0, 0], width_px=100).startswith(b"\x89PNG")
+def _red_pixels(png: bytes) -> int:
+    pix = fitz.Pixmap(png)
+    data = pix.samples
+    n = pix.n
+    return sum(
+        1 for i in range(0, len(data), n)
+        if data[i] > 180 and data[i + 1] < 80 and data[i + 2] < 80
+    )
+
+
+def test_render_page_with_box_draws_the_box_only_for_a_real_rect():
+    boxed = render_page_with_box(FIXTURE, 1, [100.0, 300.0, 300.0, 400.0], width_px=1200)
+    empty = render_page_with_box(FIXTURE, 1, [0, 0, 0, 0], width_px=1200)
+    assert _red_pixels(boxed) > 100
+    assert _red_pixels(empty) == 0
+
+
+def test_render_page_with_box_damaged_pdf_returns_none(tmp_path):
+    bad = tmp_path / "bad.pdf"
+    bad.write_bytes(b"not a pdf")
+    assert render_page_with_box(bad, 1, [0, 0, 1, 1]) is None
+    assert render_page_with_box(tmp_path / "missing.pdf", 1, [0, 0, 1, 1]) is None
 
 
 def _fake_st(n_cols=5):

@@ -316,14 +316,14 @@ def _inject_page_css() -> None:
             background: var(--taste-hov) !important;
             color: var(--taste-ink) !important;
         }
-        [class*="st-key-p3_picksel_"] button:hover {
+        .stApp [class*="st-key-p3_picksel_"] .stButton button:hover {
             border-color: #F59E0B !important;
             background: var(--taste-hov) !important;
             color: var(--taste-ink) !important;
         }
 
-        /* ── Field pick card button — selected (amber) ── */
-        [class*="st-key-p3_picksel_"] button {
+        /* ── Field pick card button — selected (amber); .stApp/.stButton outrank the theme's pill rule ── */
+        .stApp [class*="st-key-p3_picksel_"] .stButton button {
             background: var(--taste-tile) !important;
             border: 2px solid #F59E0B !important;
             text-align: left !important;

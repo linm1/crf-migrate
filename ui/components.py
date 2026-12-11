@@ -219,8 +219,8 @@ def render_page_navigator_windowed(total_pages: int, key: str) -> int:
             align-items: center !important;
             letter-spacing: 0 !important;
         }}
-        /* Active page button: dark fill — target by Streamlit key class directly */
-        .st-key-{key}_pg{current} button {{
+        /* Active page button: dark fill. .stApp/.stButton outrank the theme's pill rule */
+        .stApp .st-key-{key}_pg{current} .stButton button {{
             background: var(--taste-ink) !important;
             color: var(--taste-ground) !important;
             font-weight: 400 !important;
@@ -550,8 +550,14 @@ def get_page_dims_from_pdf(pdf_path: Path) -> dict[int, tuple[float, float]]:
 
 
 def render_page_with_box(pdf_path: Path, page_num: int, rect: list[float], width_px: int = 480) -> bytes | None:
-    """PNG of one page with `rect` outlined. Draws on an in-memory copy; the file is never saved."""
-    doc = fitz.open(str(pdf_path))
+    """PNG of one page with `rect` outlined, or None if the page can't be shown.
+
+    Draws on an in-memory copy; the file is never saved.
+    """
+    try:
+        doc = fitz.open(str(pdf_path))
+    except (RuntimeError, OSError):  # missing or damaged PDF: show no preview, keep the drawer usable
+        return None
     try:
         if not 1 <= page_num <= doc.page_count:
             return None
