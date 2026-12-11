@@ -115,7 +115,7 @@ def judge(task, diff, suite_tail, artifact):
     with tempfile.TemporaryDirectory() as td:
         r = subprocess.run(["claude", "-p", "--model", "opus", "--tools", "", "--strict-mcp-config",
                             "--setting-sources", "project", "--no-session-persistence", "--output-format", "json"],
-                           input=prompt, cwd=td, capture_output=True, text=True, timeout=900,
+                           input=prompt, cwd=td, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
                            env={k: v for k, v in __import__("os").environ.items() if k != "CLAUDECODE"})
     try:
         text = json.loads(r.stdout)["result"]
