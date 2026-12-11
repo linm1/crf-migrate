@@ -15,7 +15,7 @@ EVAL = Path(__file__).resolve().parent
 MAIN = EVAL.parent
 TEXT_FILES = ["CLAUDE.md", "AGENTS.md", "ORCHESTRATOR.md", "README.md", "session-resume-design.md",
               "session-resume.md", "code-reviewer.agent.md", "settings.json", "hooks.json"]
-TASK_TEXT = {t: next((EVAL / "tasks").glob(f"{t}_*.txt")).read_text() for t in ("t1", "t2")}
+TASK_TEXT = {t: next((EVAL / "tasks").glob(f"{t}_*.txt")).read_text(encoding="utf-8") for t in ("t1", "t2")}
 
 ARTIFACT = {
     "t1": """
@@ -57,12 +57,12 @@ def baseline_dumps(path: Path):
         subprocess.run(f"git -C {MAIN} archive 9ec0833 | tar -x -C {td}", shell=True, check=True)
         code = ("import json,pathlib;from src.profile_loader import load_profile,list_profiles;P=pathlib.Path('profiles');"
                 "print(json.dumps({n: load_profile(P/f'{n}.yaml',P).model_dump(mode='json') for n in list_profiles(P)}))")
-        path.write_text(sh([sys.executable, "-c", code], td).stdout)
+        path.write_text(sh([sys.executable, "-c", code], td).stdout, encoding="utf-8")
 
 
 def audit(transcript: Path, repo: Path):
     opened, leaks, tools, cost, turns, final = set(), [], 0, None, None, ""
-    for line in transcript.read_text().splitlines():
+    for line in transcript.read_text(encoding="utf-8").splitlines():
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
@@ -92,7 +92,7 @@ def probe(task, repo: Path, dumps: Path):
     xml = repo / "_probe.xml"
     env = {**__import__("os").environ, "BASELINE_DUMPS": str(dumps)}
     sh([sys.executable, "-m", "pytest", "_probe.py", "-q", "-p", "no:cacheprovider", f"--junitxml={xml}"], repo, env=env)
-    weights = re.search(r"WEIGHTS = (\{.*?\})", (repo / "_probe.py").read_text(), re.S)
+    weights = re.search(r"WEIGHTS = (\{.*?\})", (repo / "_probe.py").read_text(encoding="utf-8"), re.S)
     weights = eval(weights.group(1)) if weights else {}
     got = total = 0
     results = {}
@@ -110,7 +110,7 @@ def probe(task, repo: Path, dumps: Path):
 
 
 def judge(task, diff, suite_tail, artifact):
-    prompt = (EVAL / "judge_rubric.md").read_text() + f"\n\n## Task\n{TASK_TEXT[task]}\n\n## Test suite result\n{suite_tail}\n\n" \
+    prompt = (EVAL / "judge_rubric.md").read_text(encoding="utf-8") + f"\n\n## Task\n{TASK_TEXT[task]}\n\n## Test suite result\n{suite_tail}\n\n" \
              f"## Built artifact dump\n{artifact[:4000]}\n\n## Diff\n{diff[:60000]}\n"
     with tempfile.TemporaryDirectory() as td:
         r = subprocess.run(["claude", "-p", "--model", "opus", "--tools", "", "--strict-mcp-config",
@@ -132,8 +132,8 @@ def main():
     if not dumps.exists():
         baseline_dumps(dumps)
     results_path = out / "results.json"
-    results = json.loads(results_path.read_text()) if results_path.exists() else {}
-    for line in keyfile.read_text().splitlines():
+    results = json.loads(results_path.read_text(encoding="utf-8")) if results_path.exists() else {}
+    for line in keyfile.read_text(encoding="utf-8").splitlines():
         k = json.loads(line)
         if k["id"] in results:
             continue
@@ -160,7 +160,7 @@ def main():
                             "suite_tail": suite_tail, "judge": j.get("score"), "judge_rationale": j.get("rationale"),
                             "composite": comp, "opened": opened, "leaks": leaks, "tool_calls": tools,
                             "cost_usd": cost, "turns": turns, "changed_files": changed, "final_message": final[-1500:]}
-        results_path.write_text(json.dumps(results, indent=1))
+        results_path.write_text(json.dumps(results, indent=1), encoding="utf-8")
         print(k["id"], k["task"], k["cond"], results[k["id"]]["probe"], j.get("score"), "leaks" if leaks else "")
 
 

@@ -66,7 +66,7 @@ def test_only_locked_third_party_imports(path):
 
 def test_declared_dependencies_are_the_locked_set():
     tomllib = pytest.importorskip("tomllib")
-    deps = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
+    deps = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
     names = {re.split(r"[<>=!~ ]", d, maxsplit=1)[0].lower() for d in deps}
     assert names == LOCKED_DEPS
 
@@ -89,7 +89,7 @@ def test_child_profiles_classify_cdisc_annotations_like_parent(name, sample_acrf
     # A child profile may add patterns but must keep the parent's behaviour on the CDISC sample aCRF.
     import yaml
     from src.rule_engine import RuleEngine
-    parent = yaml.safe_load((PROFILES / f"{name}.yaml").read_text())["meta"].get("parent")
+    parent = yaml.safe_load((PROFILES / f"{name}.yaml").read_text(encoding="utf-8"))["meta"].get("parent")
     if not parent:
         pytest.skip("no parent")
     child = RuleEngine(load_profile(PROFILES / f"{name}.yaml", PROFILES))
