@@ -1153,6 +1153,7 @@ _ARROW_TRANSFORM_RADIUS_PT = 60.0        # max mapped-point -> candidate-center 
 _ARROW_TRANSFORM_TEXT_THRESHOLD = 60.0   # min token_sort_ratio(head_text, candidate) (0-100)
 _ARROW_TRANSFORM_MARGIN_PT = 6.0         # min (runner_up_dist - winner_dist); must exceed the
                                          # <=5pt near-tie band that hit 28% of AHR-1's C hits
+_ARROW_TRANSFORM_AMBIGUOUS_SIM_GAP = 10.0  # nearer candidate this close in text score -> ambiguous
 _ARROW_TRANSFORM_SCALE_TOLERANCE = 0.05  # max |target/source rect scale - 1.0| before deferring
 
 # Guarded fuzzy_on_page (B) proximity tiebreak: rapidfuzz score points within
@@ -1263,6 +1264,15 @@ def _resolve_transformed_proximity(
     )
     if runners and runners[0] - win_dist < _ARROW_TRANSFORM_MARGIN_PT:
         return None
+    # A nearer, near-identical label (e.g. the target reworded the option here
+    # while another column keeps the exact text) makes the pick ambiguous:
+    # defer to B, whose hits are flagged for review.
+    if any(
+        c[0] < win_dist and c[2] >= text_sim - _ARROW_TRANSFORM_AMBIGUOUS_SIM_GAP
+        and not (c[3] != win_is_field and _rects_overlap(win_rect, c[1]))
+        for c in candidates[1:]
+    ):
+        return None
 
     return ArrowMatch(
         arrow_id=arrow.arrow_id,
@@ -1343,17 +1353,21 @@ def _best_fuzzy_block(
     blocks: list[tuple[float, float, float, float, str]],
     threshold: float,
 ) -> tuple[float, tuple[float, float, float, float]] | None:
-    """Return (score, rect) of the best-scoring block >= threshold, else None."""
-    best_score = 0.0
-    best_rect: tuple[float, float, float, float] | None = None
-    for x0, y0, x1, y1, text in blocks:
-        score = fuzz.token_sort_ratio(query, text.strip())
-        if score > best_score:
-            best_score = score
-            best_rect = (x0, y0, x1, y1)
-    if best_rect is not None and best_score >= threshold:
-        return best_score, best_rect
-    return None
+    """Return (score, rect) of the best-scoring block >= threshold, else None.
+
+    None too when two blocks tie for best (e.g. two "Yes" options of adjacent
+    questions): text alone can't pick, so defer to Pass C, which uses position.
+    """
+    scored = sorted(
+        ((fuzz.token_sort_ratio(query, text.strip()), (x0, y0, x1, y1))
+         for x0, y0, x1, y1, text in blocks),
+        key=lambda sr: -sr[0],
+    )
+    if not scored or scored[0][0] < threshold:
+        return None
+    if len(scored) > 1 and scored[1][0] >= scored[0][0] - _ARROW_FUZZY_TIE_EPSILON:
+        return None
+    return scored[0]
 
 
 def resolve_arrows(

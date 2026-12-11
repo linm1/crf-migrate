@@ -705,6 +705,7 @@ def _nearest_text_block_to_point(
     same_row = [
         b for b in blocks
         if b["rect"][1] - tol <= point[1] <= b["rect"][3] + tol
+        and _rect_edge_dist(point, b["rect"]) <= radius
     ]
     # Rows: vertical gap first (a point just below a label's band must still
     # belong to that label, not the wider neighbour whose tolerance band it
@@ -714,7 +715,7 @@ def _nearest_text_block_to_point(
         key=lambda b: (_vertical_gap(point[1], b["rect"]), _rect_edge_dist(point, b["rect"])),
         default=None,
     )
-    if best is None or _rect_edge_dist(point, best["rect"]) > radius:
+    if best is None:
         # Nothing usable on the row: only a block hugging the point counts.
         best = min(blocks, key=lambda b: _rect_edge_dist(point, b["rect"]), default=None)
         if best is None or _rect_edge_dist(point, best["rect"]) > _HEAD_OFF_ROW_REACH_PT:

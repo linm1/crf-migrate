@@ -160,7 +160,7 @@ class TestStackedOptionPlacement:
             dashed = [a for a in doc[0].annots() if a.type[0] == 3 and a.border.get("dashes")]
             assert len(dashed) == 1
             ap = doc.xref_stream(int(doc.xref_get_key(dashed[0].xref, "AP/N")[1].split()[0]))
-            assert re.search(rb"\]\s*\d+(\.\d+)?\s+d\b", ap), ap
+            assert re.search(rb"\[\s*\d[^\]]*\]\s*\d+(\.\d+)?\s+d\b", ap), ap
         finally:
             doc.close()
 
@@ -276,6 +276,39 @@ class TestPassCMarginGuard:
             [], blocks,
         )
         assert got is None
+
+
+    def test_nearer_reworded_label_defers_instead_of_jumping_columns(self):
+        # Target reworded the option at the mapped point; another column keeps
+        # the exact source text. Ambiguous -> defer to B (flagged), not C.
+        blocks = [
+            (296.0, 106.0, 330.0, 114.0, "Abnormal CS"),    # nearer, near-identical
+            (330.0, 100.0, 370.0, 108.0, "Abnormal, CS"),   # farther, exact text
+        ]
+        got = _resolve_transformed_proximity(
+            _arrow((300.0, 110.0), "Abnormal, CS"), _match(self.PARENT), _annot(self.PARENT),
+            [], blocks,
+        )
+        assert got is None
+
+
+class TestPassATie:
+    def test_duplicate_labels_in_search_area_are_not_picked_by_text_order(self):
+        from src.matcher import _best_fuzzy_block
+        blocks = [(10.0, 10.0, 30.0, 20.0, "Yes"), (10.0, 40.0, 30.0, 50.0, "Yes")]
+        assert _best_fuzzy_block("Yes", blocks, 85.0) is None
+        assert _best_fuzzy_block("Yes", blocks[:1], 85.0) == (100.0, (10.0, 10.0, 30.0, 20.0))
+
+
+class TestHeadRowRadius:
+    def test_far_same_row_text_does_not_hide_a_valid_label_within_radius(self):
+        from src.extractor import _nearest_text_block_to_point
+        blocks = [
+            {"rect": (300.0, 100.0, 320.0, 112.0), "text": "Far"},     # on the row, 200pt away
+            {"rect": (60.0, 97.0, 80.0, 108.0), "text": "Normal"},     # 1pt gap, 20pt away
+        ]
+        text, rect = _nearest_text_block_to_point((100.0, 109.0), blocks, 80.0)
+        assert text == "Normal"
 
 
 # ---------------------------------------------------------------------------
