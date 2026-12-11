@@ -48,7 +48,7 @@ def test_schema_default_true():
 
 def test_yaml_key_loads(tmp_path):
     (tmp_path / "x.yaml").write_text(
-        "meta: {name: x, parent: cdisc_standard}\nstyle_defaults: {not_submitted_italic: false}\n")
+        "meta: {name: x, parent: cdisc_standard}\nstyle_defaults: {not_submitted_italic: false}\n", encoding="utf-8")
     import shutil; shutil.copy(PROFILES / "cdisc_standard.yaml", tmp_path)
     assert load_profile(tmp_path / "x.yaml", tmp_path).style_defaults.not_submitted_italic is False
 

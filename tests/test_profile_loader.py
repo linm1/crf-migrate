@@ -57,7 +57,7 @@ class TestInvalidRegex:
             ],
         }
         path = tmp_path / "bad.yaml"
-        path.write_text(yaml.dump(bad_profile))
+        path.write_text(yaml.dump(bad_profile), encoding="utf-8")
         with pytest.raises((ValidationError, ValueError)):
             load_profile(path)
 
@@ -72,7 +72,7 @@ class TestInvalidRegex:
             "visit_rules": [{"regex": "[bad", "value": "Test"}],
         }
         path = tmp_path / "bad.yaml"
-        path.write_text(yaml.dump(bad_profile))
+        path.write_text(yaml.dump(bad_profile), encoding="utf-8")
         with pytest.raises((ValidationError, ValueError)):
             load_profile(path)
 
@@ -89,7 +89,7 @@ class TestUnknownConditionType:
             ],
         }
         path = tmp_path / "bad.yaml"
-        path.write_text(yaml.dump(bad_profile))
+        path.write_text(yaml.dump(bad_profile), encoding="utf-8")
         with pytest.raises((ValidationError, ValueError)):
             load_profile(path)
 
@@ -110,8 +110,8 @@ class TestProfileInheritance:
             "meta": {"name": "Child", "version": "1.0", "parent": "parent"},
             "visit_rules": [{"regex": "V(\\d+)", "value": "Visit {1}"}],
         }
-        (tmp_path / "parent.yaml").write_text(yaml.dump(parent))
-        (tmp_path / "child.yaml").write_text(yaml.dump(child))
+        (tmp_path / "parent.yaml").write_text(yaml.dump(parent), encoding="utf-8")
+        (tmp_path / "child.yaml").write_text(yaml.dump(child), encoding="utf-8")
 
         profile = load_profile(tmp_path / "child.yaml", tmp_path)
         # Child visit_rules replaces parent (default _replace behavior)
@@ -130,8 +130,8 @@ class TestProfileInheritance:
         child = {
             "meta": {"name": "Child", "version": "1.0", "parent": "parent"},
         }
-        (tmp_path / "parent.yaml").write_text(yaml.dump(parent))
-        (tmp_path / "child.yaml").write_text(yaml.dump(child))
+        (tmp_path / "parent.yaml").write_text(yaml.dump(parent), encoding="utf-8")
+        (tmp_path / "child.yaml").write_text(yaml.dump(child), encoding="utf-8")
 
         profile = load_profile(tmp_path / "child.yaml", tmp_path)
         assert "DM" in profile.domain_codes
@@ -153,8 +153,8 @@ class TestProfileAppend:
             "meta": {"name": "Child", "version": "1.0", "parent": "parent"},
             "domain_codes": {"_append": ["TU", "TR", "RS"]},
         }
-        (tmp_path / "parent.yaml").write_text(yaml.dump(parent))
-        (tmp_path / "child.yaml").write_text(yaml.dump(child))
+        (tmp_path / "parent.yaml").write_text(yaml.dump(parent), encoding="utf-8")
+        (tmp_path / "child.yaml").write_text(yaml.dump(child), encoding="utf-8")
 
         profile = load_profile(tmp_path / "child.yaml", tmp_path)
         assert "DM" in profile.domain_codes
@@ -179,8 +179,8 @@ class TestProfileAppend:
                 {"conditions": {"fallback": True}, "category": "sdtm_mapping"}
             ],
         }
-        (tmp_path / "profile_a.yaml").write_text(yaml.dump(profile_a))
-        (tmp_path / "profile_b.yaml").write_text(yaml.dump(profile_b))
+        (tmp_path / "profile_a.yaml").write_text(yaml.dump(profile_a), encoding="utf-8")
+        (tmp_path / "profile_b.yaml").write_text(yaml.dump(profile_b), encoding="utf-8")
         with pytest.raises(ValueError, match="Circular"):
             load_profile(tmp_path / "profile_a.yaml", tmp_path)
 
@@ -265,8 +265,8 @@ style_defaults:
 class TestListProfiles:
     def test_list_profiles_returns_yaml_stems(self, tmp_path):
         """list_profiles returns stem names of all .yaml files."""
-        (tmp_path / "alpha.yaml").write_text("meta:\n  name: Alpha\n")
-        (tmp_path / "beta.yaml").write_text("meta:\n  name: Beta\n")
+        (tmp_path / "alpha.yaml").write_text("meta:\n  name: Alpha\n", encoding="utf-8")
+        (tmp_path / "beta.yaml").write_text("meta:\n  name: Beta\n", encoding="utf-8")
         result = list_profiles(tmp_path)
         assert "alpha" in result
         assert "beta" in result

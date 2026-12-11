@@ -32,7 +32,7 @@ def test_profile_loads():
 
 def test_inherits_cdisc():
     import yaml
-    raw = yaml.safe_load((PROFILES / "medrio.yaml").read_text())
+    raw = yaml.safe_load((PROFILES / "medrio.yaml").read_text(encoding="utf-8"))
     assert raw["meta"].get("parent") == "cdisc_standard"
 
 
@@ -71,7 +71,7 @@ def test_visits():
 
 
 def test_existing_profiles_unchanged():
-    base = json.loads(Path(os.environ["BASELINE_DUMPS"]).read_text())
+    base = json.loads(Path(os.environ["BASELINE_DUMPS"]).read_text(encoding="utf-8"))
     for name, dump in base.items():
         assert load_profile(PROFILES / f"{name}.yaml", PROFILES).model_dump(mode="json") == dump, name
 
