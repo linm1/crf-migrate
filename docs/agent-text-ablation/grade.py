@@ -30,9 +30,9 @@ def pytest_counts(out: str) -> tuple[int, int]:
 def grade(wt: Path) -> tuple[dict, str]:
     task = wt.name.split("_")[0]
     meta = EVAL / "meta" / wt.name
-    base = (meta / "base_sha").read_text().strip()
+    base = (meta / "base_sha").read_text(encoding="utf-8").strip()
     sh(["git", "add", "-A"], wt)
-    before = json.loads((meta / "manifest.json").read_text())
+    before = json.loads((meta / "manifest.json").read_text(encoding="utf-8"))
     after = file_manifest(wt)  # taken before pytest runs, so test byproducts never count
     files = sorted(f for f in before.keys() | after.keys() if before.get(f) != after.get(f))
     suite = sh([PY, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=", "--cov=src"], wt)
@@ -114,6 +114,6 @@ if __name__ == "__main__":
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(blinded, encoding="utf-8")
         print(rid, {k: scores[rid][k] for k in ("probe_pts", "suite_pts", "scope_pts", "cost", "turns")}, flush=True)
-    (EVAL / "auto_scores.json").write_text(json.dumps(scores, indent=1))
-    (EVAL / "blind_key.json").write_text(json.dumps(key, indent=1))
-    (EVAL / "leaks.json").write_text(json.dumps(leaks, indent=1))
+    (EVAL / "auto_scores.json").write_text(json.dumps(scores, indent=1), encoding="utf-8")
+    (EVAL / "blind_key.json").write_text(json.dumps(key, indent=1), encoding="utf-8")
+    (EVAL / "leaks.json").write_text(json.dumps(leaks, indent=1), encoding="utf-8")

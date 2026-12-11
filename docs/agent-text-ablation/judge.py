@@ -32,7 +32,7 @@ def main() -> None:
         raw = out.read_text(encoding="utf-8")
         parsed = json.loads(raw[raw.index("{"): raw.rindex("}") + 1])
         assert set(parsed) == {d.stem for d in diffs}, (set(parsed) ^ {d.stem for d in diffs})
-        (EVAL / f"judge_{task}.json").write_text(json.dumps(parsed, indent=1))
+        (EVAL / f"judge_{task}.json").write_text(json.dumps(parsed, indent=1), encoding="utf-8")
         print(task, "judged", len(parsed))
 
 

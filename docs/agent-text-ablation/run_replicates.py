@@ -72,8 +72,8 @@ def setup(run_id: str) -> Path:
     # Eval metadata lives outside the agent's repo: never readable by the agent, never in its diff.
     meta = EVAL / "meta" / run_id
     meta.mkdir(parents=True, exist_ok=True)
-    (meta / "base_sha").write_text(git("rev-parse", "HEAD", cwd=wt))
-    (meta / "manifest.json").write_text(json.dumps(file_manifest(wt)))
+    (meta / "base_sha").write_text(git("rev-parse", "HEAD", cwd=wt), encoding="utf-8")
+    (meta / "manifest.json").write_text(json.dumps(file_manifest(wt)), encoding="utf-8")
     return wt
 
 

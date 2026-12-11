@@ -325,7 +325,7 @@ class TestSaveLoadArrows:
         session = Session(tmp_path)
         path = session.save_arrows([])
         assert path.exists()
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         assert data == []
 
     def test_save_arrows_overwrites_stale_file(self, tmp_path):
@@ -361,7 +361,7 @@ class TestSaveLoadArrowMatches:
     def test_save_arrow_matches_empty_list(self, tmp_path):
         session = Session(tmp_path)
         path = session.save_arrow_matches([])
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         assert data == []
 
     def test_load_arrow_matches_round_trip(self, tmp_path):
