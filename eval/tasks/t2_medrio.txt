@@ -1,0 +1,10 @@
+We are onboarding a new EDC, Medrio. Make CRF-Migrate handle Medrio aCRFs, and let users pick "medrio" in the profile selector. Medrio aCRFs differ from the CDISC standard as follows:
+
+1. Domain labels are written as code, equals sign, name, for example `DM=Demographics` or `AE=Adverse Events`. They must classify as `domain_label` only when the code is a known domain code.
+2. Medrio studies also use the domains `PR` (Procedures) and `HO` (Healthcare Encounters).
+3. Not-submitted fields are marked `NOT SUBMITTED` (no square brackets). They must classify as `not_submitted`.
+4. Visit headers look like `Visit 3 - Day 15`; the extracted visit must be `Visit 3`. Pages headed `Unscheduled Visit` must get the visit `Unscheduled`.
+
+Everything else follows the CDISC standard behaviour. Existing profiles must behave exactly as before.
+
+Do not ask questions; make reasonable decisions and finish the task. Leave the full test suite passing.

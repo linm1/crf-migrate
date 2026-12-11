@@ -25,6 +25,7 @@ _ITALIC_PATTERN = re.compile(r"(?i)(italic|oblique|heit|hebi|coit|cobi|tiit|tibi
 
 
 class StyleInfo(BaseModel):
+    model_config = {"frozen": True}
     """Font and color styling for a PDF FreeText annotation."""
 
     font: str = "Arial"
@@ -45,6 +46,7 @@ class StyleInfo(BaseModel):
 
 
 class AnnotationRecord(BaseModel):
+    model_config = {"frozen": True}
     """A single SDTM annotation extracted from the source aCRF."""
 
     id: str                        # UUID4 string
@@ -63,6 +65,7 @@ class AnnotationRecord(BaseModel):
 
 
 class FieldRecord(BaseModel):
+    model_config = {"frozen": True}
     """An identifiable field extracted from the target blank CRF."""
 
     id: str
@@ -77,6 +80,7 @@ class FieldRecord(BaseModel):
 
 
 class MatchRecord(BaseModel):
+    model_config = {"frozen": True}
     """Links a source annotation to a target field with match metadata."""
 
     annotation_id: str
