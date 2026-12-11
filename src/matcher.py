@@ -1153,7 +1153,6 @@ _ARROW_TRANSFORM_RADIUS_PT = 60.0        # max mapped-point -> candidate-center 
 _ARROW_TRANSFORM_TEXT_THRESHOLD = 60.0   # min token_sort_ratio(head_text, candidate) (0-100)
 _ARROW_TRANSFORM_MARGIN_PT = 6.0         # min (runner_up_dist - winner_dist); must exceed the
                                          # <=5pt near-tie band that hit 28% of AHR-1's C hits
-_ARROW_TRANSFORM_AMBIGUOUS_SIM_GAP = 10.0  # nearer candidate this close in text score -> ambiguous
 _ARROW_TRANSFORM_SCALE_TOLERANCE = 0.05  # max |target/source rect scale - 1.0| before deferring
 
 # Guarded fuzzy_on_page (B) proximity tiebreak: rapidfuzz score points within
@@ -1216,6 +1215,7 @@ def _resolve_transformed_proximity(
     parent_annot: AnnotationRecord,
     page_fields: list[FieldRecord],
     blocks: list[tuple[float, float, float, float, str]],
+    min_sim: float = _ARROW_TRANSFORM_TEXT_THRESHOLD,
 ) -> ArrowMatch | None:
     """Candidate C (AHR-2): transformed proximity. Returns a
     transformed_proximity ArrowMatch iff ALL guards hold (scale, radius,
@@ -1250,7 +1250,7 @@ def _resolve_transformed_proximity(
     candidates = sorted(
         (
             c for c in candidates
-            if c[2] >= _ARROW_TRANSFORM_TEXT_THRESHOLD and c[0] <= _ARROW_TRANSFORM_RADIUS_PT
+            if c[2] >= min_sim and c[0] <= _ARROW_TRANSFORM_RADIUS_PT
         ),
         key=lambda c: (-c[2], c[0]),
     )
@@ -1264,11 +1264,11 @@ def _resolve_transformed_proximity(
     )
     if runners and runners[0] - win_dist < _ARROW_TRANSFORM_MARGIN_PT:
         return None
-    # A nearer, near-identical label (e.g. the target reworded the option here
+    # Any nearer compatible label (e.g. the target reworded the option here
     # while another column keeps the exact text) makes the pick ambiguous:
     # defer to B, whose hits are flagged for review.
     if any(
-        c[0] < win_dist and c[2] >= text_sim - _ARROW_TRANSFORM_AMBIGUOUS_SIM_GAP
+        c[0] < win_dist
         and not (c[3] != win_is_field and _rects_overlap(win_rect, c[1]))
         for c in candidates[1:]
     ):
@@ -1519,8 +1519,18 @@ def resolve_arrows(
         # source rect is available; any guard failure falls through to B.
         parent_annot = annot_by_id.get(arrow.tail_annotation_id)
         if parent_annot is not None:
+            # After a Pass A tie, C may only choose among labels as good as the
+            # tied ones, never a weaker page-wide match (e.g. "None" for "No").
+            a_best = max(
+                (fuzz.token_sort_ratio(query, b[4].strip()) for b in in_field_blocks),
+                default=0.0,
+            )
+            min_sim = (
+                a_best - _ARROW_FUZZY_TIE_EPSILON if a_best >= threshold
+                else _ARROW_TRANSFORM_TEXT_THRESHOLD
+            )
             c_match = _resolve_transformed_proximity(
-                arrow, parent_match, parent_annot, page_fields, blocks,
+                arrow, parent_match, parent_annot, page_fields, blocks, min_sim,
             )
             if c_match is not None:
                 results.append(c_match)

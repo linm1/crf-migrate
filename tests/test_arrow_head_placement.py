@@ -292,6 +292,23 @@ class TestPassCMarginGuard:
         assert got is None
 
 
+    def test_nearer_edited_short_label_defers_even_when_text_gap_is_large(self):
+        blocks = [
+            (296.0, 106.0, 310.0, 114.0, "No."),          # nearer, scores ~80
+            (330.0, 100.0, 345.0, 108.0, "No"),           # farther, exact
+        ]
+        got = _resolve_transformed_proximity(
+            _arrow((300.0, 110.0), "No"), _match(self.PARENT), _annot(self.PARENT),
+            [], blocks,
+        )
+        assert got is None
+
+    def test_after_pass_a_tie_c_rejects_weaker_labels(self):
+        blocks = [(296.0, 106.0, 320.0, 114.0, "None")]   # ~67 vs "No"
+        args = (_arrow((300.0, 110.0), "No"), _match(self.PARENT), _annot(self.PARENT), [], blocks)
+        assert _resolve_transformed_proximity(*args) is not None   # default floor 60
+        assert _resolve_transformed_proximity(*args, min_sim=99.0) is None
+
 class TestPassATie:
     def test_duplicate_labels_in_search_area_are_not_picked_by_text_order(self):
         from src.matcher import _best_fuzzy_block
