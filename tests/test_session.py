@@ -95,7 +95,7 @@ class TestSaveLoadAnnotations:
         session = Session(tmp_path)
         records = [make_annotation()]
         session.save_annotations(records)
-        data = json.loads((session.workspace / "annotations.json").read_text())
+        data = json.loads((session.workspace / "annotations.json").read_text(encoding="utf-8"))
         assert isinstance(data, list)
         assert len(data) == 1
 
@@ -140,7 +140,7 @@ class TestAuditLog:
         session = Session(tmp_path)
         session.log_action("action_1", {"data": 1})
         session.log_action("action_2", {"data": 2})
-        log = json.loads((session.workspace / "audit_log.json").read_text())
+        log = json.loads((session.workspace / "audit_log.json").read_text(encoding="utf-8"))
         assert len(log) == 2
         assert log[0]["action"] == "action_1"
         assert log[1]["action"] == "action_2"
@@ -149,14 +149,14 @@ class TestAuditLog:
         """Each log entry has a timestamp field."""
         session = Session(tmp_path)
         session.log_action("save", {"records": 5})
-        log = json.loads((session.workspace / "audit_log.json").read_text())
+        log = json.loads((session.workspace / "audit_log.json").read_text(encoding="utf-8"))
         assert "timestamp" in log[0]
 
     def test_log_action_includes_details(self, tmp_path):
         """Log entry includes all provided detail fields."""
         session = Session(tmp_path)
         session.log_action("edit", {"field": "content", "old": "A", "new": "B"})
-        log = json.loads((session.workspace / "audit_log.json").read_text())
+        log = json.loads((session.workspace / "audit_log.json").read_text(encoding="utf-8"))
         assert log[0]["field"] == "content"
         assert log[0]["old"] == "A"
         assert log[0]["new"] == "B"
@@ -167,7 +167,7 @@ class TestCopyProfile:
         """copy_profile copies YAML into workspace as active_profile.yaml."""
         session = Session(tmp_path)
         src_profile = tmp_path / "test_profile.yaml"
-        src_profile.write_text("meta:\n  name: Test\n")
+        src_profile.write_text("meta:\n  name: Test\n", encoding="utf-8")
         session.copy_profile(src_profile)
         assert (session.workspace / "active_profile.yaml").exists()
 
@@ -175,9 +175,9 @@ class TestCopyProfile:
         """Copied profile content matches source."""
         session = Session(tmp_path)
         src_profile = tmp_path / "test_profile.yaml"
-        src_profile.write_text("meta:\n  name: Test\n  version: '1.0'\n")
+        src_profile.write_text("meta:\n  name: Test\n  version: '1.0'\n", encoding="utf-8")
         session.copy_profile(src_profile)
-        content = (session.workspace / "active_profile.yaml").read_text()
+        content = (session.workspace / "active_profile.yaml").read_text(encoding="utf-8")
         assert "name: Test" in content
 
 
@@ -219,7 +219,7 @@ class TestListSessions:
         (tmp_path / "some_other_dir").mkdir()
         (tmp_path / "temp_work").mkdir()
         # A file that looks like a session directory name — must be excluded
-        (tmp_path / "session_20260201_000000").write_text("not a dir")
+        (tmp_path / "session_20260201_000000").write_text("not a dir", encoding="utf-8")
         result = Session.list_sessions(tmp_path)
         assert result == ["session_20260101_090000"]
 
@@ -240,11 +240,11 @@ class TestLatestSession:
         """latest() returns the newest session that has annotations.json."""
         old = tmp_path / "session_20260101_090000"
         old.mkdir()
-        (old / "annotations.json").write_text("[]")
+        (old / "annotations.json").write_text("[]", encoding="utf-8")
 
         newer = tmp_path / "session_20260301_120000"
         newer.mkdir()
-        (newer / "annotations.json").write_text("[]")
+        (newer / "annotations.json").write_text("[]", encoding="utf-8")
 
         sess = Session.latest(tmp_path)
         assert sess is not None
@@ -257,7 +257,7 @@ class TestLatestSession:
 
         with_work = tmp_path / "session_20260301_120000"
         with_work.mkdir()
-        (with_work / "annotations.json").write_text("[]")
+        (with_work / "annotations.json").write_text("[]", encoding="utf-8")
 
         sess = Session.latest(tmp_path)
         assert sess is not None
@@ -284,7 +284,7 @@ class TestRenameDelete:
     def test_rename_preserves_artifacts(self, tmp_path):
         """Files inside the workspace survive renaming."""
         session = Session(tmp_path)
-        (session.workspace / "annotations.json").write_text("[]")
+        (session.workspace / "annotations.json").write_text("[]", encoding="utf-8")
         new_path = Session.rename(session.workspace, "session_renamed_artifacts")
         assert (new_path / "annotations.json").exists()
 
@@ -305,7 +305,7 @@ class TestRenameDelete:
     def test_delete_removes_contents(self, tmp_path):
         """Delete removes workspace directory and all its contents."""
         session = Session(tmp_path)
-        (session.workspace / "annotations.json").write_text("[]")
+        (session.workspace / "annotations.json").write_text("[]", encoding="utf-8")
         workspace_path = session.workspace
         Session.delete(workspace_path)
         assert not workspace_path.exists()
