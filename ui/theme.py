@@ -1,177 +1,503 @@
-"""Design system for the Streamlit shell.
+"""Shared layout, typography and light/dark palettes for the Streamlit shell."""
+from base64 import b64encode
+from functools import lru_cache
+from pathlib import Path
 
-The :root token block holds the design tokens (light ground, one yellow accent, mono + serif type).
-Injected last in app.py so it overrides the page-scoped legacy CSS (same !important, later wins).
-"""
 import streamlit as st
 
 THEMES = ("light", "dark")
 
 _FONTS = (
-    "@import url('https://fonts.googleapis.com/css2?family=Doto:wght@500;700"
-    "&family=Geist+Mono:wght@400;500&family=Instrument+Serif&display=swap');"
+    "@import url('https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;700"
+    "&family=Instrument+Serif&display=swap');"
 )
 
-# Reference :root block, copied unchanged; app-only derived tokens follow in a second rule.
-_TOKENS = """
-  :root {
-    --taste-ground: #f2f2f2;
-    --taste-tile: #e3e3e3;
-    --taste-raised: #ffffff;
-    --taste-ink: #1c1c1c;
-    --taste-ink-soft: #606060;
-    --taste-ink-faint: #777777;
-    --taste-line: #e3e3e3;
-    --taste-line-strong: #c8c8c8;
-    --taste-accent: #ffc700;
-    --taste-alert: #d71921;
-    --taste-serif: "Instrument Serif", Georgia, serif;
-    --taste-mono: "Geist Mono", ui-monospace, monospace;
-    --taste-dot: "Doto", "Geist Mono", monospace;
-    --taste-radius: 16px;
-    --taste-ease: cubic-bezier(.4, 0, .2, 1);
-    --taste-dots: radial-gradient(circle, rgb(200 200 200 / .4) .9px, transparent .9px) 0 0 / 14px 14px;
-  }
-:root { --taste-hov:#e3e3e3; --taste-pill:#1c1c1c; --taste-pill-ink:#f2f2f2; }
-.stApp:has(#ui-theme-dark), body:has(#ui-theme-dark) {
-  --taste-ground:#000000; --taste-tile:#323232; --taste-raised:#1c1c1c; --taste-ink:#f2f2f2;
-  --taste-ink-soft:#c8c8c8; --taste-ink-faint:#777777; --taste-line:#323232; --taste-line-strong:#484848;
-  --taste-hov:#323232; --taste-pill:#f2f2f2; --taste-pill-ink:#1c1c1c;
-  --taste-dots:radial-gradient(circle, rgb(72 72 72 / .5) .9px, transparent .9px) 0 0 / 14px 14px;
-}
-"""
+
+@lru_cache(maxsize=1)
+def _icon_css() -> str:
+    """Local Font Awesome Free masks retain native button names for assistive tech."""
+    icons = Path(__file__).resolve().parents[1] / "assets" / "icons"
+    variables = []
+    for icon in sorted(icons.glob("*.svg")):
+        data = b64encode(icon.read_bytes()).decode("ascii")
+        variables.append(f'--fa-{icon.stem}: url("data:image/svg+xml;base64,{data}");')
+    return ":root {" + "".join(variables) + "}"
+
 
 _COMPONENTS = """
-/* ground: dot grid, mono body */
-.stApp, [data-testid="stAppViewContainer"], .main {
-  background: var(--taste-dots), var(--taste-ground) !important; color: var(--taste-ink);
-  font-family: var(--taste-mono) !important; font-size: 14px; line-height: 20px;
+/* The sidebar switch sets the same tokens on portals as on the app. */
+:root {
+  --taste-ground: #f2f2f2;
+  --taste-tile: #e3e3e3;
+  --taste-raised: #fff;
+  --taste-ink: #1c1c1c;
+  --taste-ink-soft: #565656;
+  --taste-line: #cdcdcd;
+  --taste-line-strong: #767676;
+  --taste-accent: #ffc700;
+  --taste-alert: #ad1c28;
+  --taste-success: #166534;
+  --taste-serif: "Instrument Serif", Georgia, serif;
+  --taste-mono: "Geist Mono", ui-monospace, monospace;
+  --caption: 400 12px/16px var(--taste-mono);
+  --body: 400 15px/24px var(--taste-mono);
+  --section: 400 24px/32px var(--taste-serif);
+  --title: 400 40px/48px var(--taste-serif);
+  --taste-radius: 16px;
+  --xs: 4px;
+  --sm: 8px;
+  --md: 16px;
+  --lg: 24px;
+  --xl: 32px;
+  --taste-dots: radial-gradient(circle, color-mix(in srgb, var(--taste-line) 60%, transparent) .75px, transparent .75px) 0 0 / 16px 16px;
 }
-[data-testid="stHeader"] { background: transparent !important; }
-.stApp p, .stApp li, .stApp label, .stApp span, .stApp div { font-family: var(--taste-mono); }
-.stApp, .stApp p, .stApp li, .stApp label, [data-testid="stMarkdownContainer"] { color: var(--taste-ink); }
-.stApp [data-testid="stCaptionContainer"], .stApp small { color: var(--taste-ink-soft) !important; }
-.stApp .material-symbols-rounded, .stApp [data-testid="stIconMaterial"] { font-family: "Material Symbols Rounded" !important; }
-
-/* serif display */
-.stApp h1 { font: 400 44px/44px var(--taste-serif) !important; text-transform: none; letter-spacing: 0; color: var(--taste-ink); }
-.stApp h2, .stApp h3 { font: 400 24px/24px var(--taste-serif) !important; text-transform: none; letter-spacing: 0; color: var(--taste-ink); }
-.stApp h4, .stApp h5, .stApp h6 { font: 400 12px/17px var(--taste-mono) !important; text-transform: uppercase; letter-spacing: 0; color: var(--taste-ink-soft); }
-
-/* radii: 16 tiles/frames, 8 controls, full pills; no shadows, no gradients on surfaces */
-*, *::before, *::after { box-shadow: none !important; }
-.stApp [data-testid="stVerticalBlockBorderWrapper"], .stApp details[data-testid="stExpander"],
-.stApp [data-testid="stExpander"] details {
-  border: 1px solid var(--taste-line) !important; border-radius: var(--taste-radius) !important;
-  background: var(--taste-raised) !important;
-}
-.stApp [data-testid="stFileUploaderDropzone"], .stApp [data-testid="stDataFrame"] {
-  border: 1px solid var(--taste-line) !important; border-radius: var(--taste-radius) !important;
-  background: var(--taste-raised) !important;
-}
-.stApp [data-testid="stMetric"] { background: var(--taste-tile); border-radius: var(--taste-radius) !important; padding: 12px 16px; }
-.stApp [data-testid="stMetricLabel"] p { font: 400 12px/17px var(--taste-mono) !important; text-transform: uppercase; color: var(--taste-ink-soft) !important; }
-.stApp [data-testid="stMetricValue"], .stApp [data-testid="stMetricValue"] * { color: var(--taste-ink) !important; }
-
-/* pills: secondary = raised/white, primary = the one yellow */
-.stApp .stButton button, .stApp .stDownloadButton button, .stApp .stFormSubmitButton > button,
-.stApp [data-testid="stFileUploaderDropzone"] button, .stApp [data-testid="stPopover"] button {
-  min-height: 32px; height: auto; padding: 0 12px !important; border: 0 !important; border-radius: 9999px !important;
-  background: var(--taste-raised) !important; color: var(--taste-ink) !important; text-transform: none !important;
-  font: 500 14px/20px var(--taste-mono) !important; letter-spacing: 0 !important; transform: none !important;
-  transition: all .15s var(--taste-ease);
-}
-.stApp .stButton button p, .stApp .stDownloadButton button p {
-  font: 500 14px/20px var(--taste-mono) !important; text-transform: none !important; letter-spacing: 0 !important; color: inherit !important;
-}
-/* labels sit in a markdown wrapper that would otherwise take the page ink, not the button's */
-.stApp :is(.stButton, .stDownloadButton, [data-testid="stPopover"]) button [data-testid="stMarkdownContainer"] { color: inherit !important; }
-.stApp .stButton button[kind="primary"], .stApp .stFormSubmitButton > button[kind="primaryFormSubmit"],
-.stApp .stDownloadButton button[kind="primary"] {
-  background: var(--taste-accent) !important; color: #1c1c1c !important;
-}
-.stApp .stButton button:hover:not(:disabled), .stApp .stDownloadButton button:hover:not(:disabled) {
-  background: var(--taste-hov) !important; color: var(--taste-ink) !important;
-}
-.stApp .stButton button[kind="primary"]:hover:not(:disabled) { background: var(--taste-ink) !important; color: var(--taste-accent) !important; }
-.stApp .stButton button:active:not(:disabled) { filter: brightness(.94); }
-/* short toolbar labels (Duplicate, Export CSV ...) stay on one line */
-.stApp :is(.st-key-p1_export_btn, .st-key-p2_export_btn, .st-key-p3_export_btn, .st-key-pe_dup, .st-key-pe_imp_toggle, .st-key-pe_save_top, .st-key-p4_download_btn) button p { white-space: nowrap; }
-.stApp .stButton button:disabled { opacity: .45; cursor: not-allowed; }
-.stApp :is(button, [role="tab"], a, input, textarea, [role="switch"], [role="slider"]):focus-visible,
-.stApp [data-baseweb="select"] :focus-visible { outline: 2px solid var(--taste-ink) !important; outline-offset: 2px; }
-
-/* inputs: 8px radius, hairline, ground fill, ink border on focus */
-.stApp [data-baseweb="input"], .stApp [data-baseweb="textarea"], .stApp [data-baseweb="select"] > div {
-  background: var(--taste-ground) !important; border: 1px solid var(--taste-line) !important; border-radius: 8px !important;
-  transition: all .15s var(--taste-ease);
-}
-.stApp [data-baseweb="input"] input, .stApp [data-baseweb="textarea"] textarea, .stApp [data-baseweb="select"] * {
-  color: var(--taste-ink) !important; font: 400 14px/20px var(--taste-mono) !important; background: transparent !important;
-}
-.stApp [data-baseweb="select"] [data-baseweb="tag"] * { color: inherit !important; }
-.stApp [data-baseweb="input"]:hover, .stApp [data-baseweb="textarea"]:hover, .stApp [data-baseweb="select"] > div:hover { border-color: var(--taste-line-strong) !important; }
-.stApp [data-baseweb="input"]:focus-within, .stApp [data-baseweb="textarea"]:focus-within { border-color: var(--taste-ink) !important; }
-.stApp [data-testid="stWidgetLabel"] p, .stApp label p { font: 400 12px/17px var(--taste-mono) !important; text-transform: uppercase; color: var(--taste-ink-soft) !important; }
-[data-baseweb="popover"] [role="listbox"], [data-baseweb="popover"] > div { background: var(--taste-raised) !important; border: 1px solid var(--taste-line); border-radius: 8px !important; }
-[data-baseweb="popover"] li { color: var(--taste-ink) !important; font-family: var(--taste-mono) !important; }
-
-/* tabs -> segmented pill */
-.stApp div[data-testid="stTabs"] > div[role="tablist"] {
-  background: var(--taste-ground); border: 1px solid var(--taste-line); border-radius: 9999px !important; padding: 3px; gap: 2px; height: auto; flex-wrap: wrap;
-}
-.stApp div[data-testid="stTabs"] button[role="tab"] {
-  background: none !important; border: 0 !important; border-radius: 9999px !important; height: 26px !important; padding: 0 12px !important;
-  font: 400 12px/1 var(--taste-mono) !important; color: var(--taste-ink-soft) !important; text-transform: none !important;
-}
-.stApp div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] { background: var(--taste-ink) !important; color: var(--taste-ground) !important; font-weight: 500 !important; }
-.stApp div[data-testid="stTabs"] button[role="tab"] * { color: inherit !important; font: inherit !important; }
-.stApp div[data-testid="stTabs"] [data-baseweb="tab-highlight"], .stApp div[data-testid="stTabs"] [data-baseweb="tab-border"] { display: none !important; }
-.stApp div[data-testid="stTabs"] > div[role="tabpanel"] > div[data-testid="stVerticalBlock"] {
-  background: var(--taste-raised); border: 1px solid var(--taste-line); border-radius: var(--taste-radius) !important; padding: 16px 20px; margin-top: 8px;
+body:has(#ui-theme-dark) {
+  --taste-ground: #000;
+  --taste-tile: #323232;
+  --taste-raised: #1c1c1c;
+  --taste-ink: #f2f2f2;
+  --taste-ink-soft: #cdcdcd;
+  --taste-line: #484848;
+  --taste-line-strong: #989898;
+  --taste-alert: #ff9098;
+  --taste-success: #98e4af;
 }
 
-/* alerts: hairline tile, red only for errors */
-.stApp [data-testid="stAlert"], .stApp div[data-testid="stNotification"] {
-  background: var(--taste-tile) !important; border: 1px solid var(--taste-line) !important; border-radius: 8px !important; color: var(--taste-ink) !important;
+/* Streamlit layout. The header contains the menu and sidebar opener. */
+.stApp, [data-testid="stAppViewContainer"] {
+  background: var(--taste-dots), var(--taste-ground) !important;
+  color: var(--taste-ink);
+  font: var(--body);
 }
-/* Streamlit-native text that otherwise keeps the light theme's colours */
-.stApp [data-testid="stFileUploader"] { color: var(--taste-ink); }
-.stApp [data-testid="stFileUploader"] :is(span, small, div) { color: inherit !important; }
-.stApp details summary em { color: var(--taste-ink-soft) !important; }
-.stApp [data-testid="stAlert"] p { color: var(--taste-ink) !important; }
-.stApp div[data-testid="stNotification"][kind="error"], .stApp .stException, .stApp [data-testid="stAlert"]:has([data-testid="stAlertContentError"]) { border-left: 3px solid var(--taste-alert) !important; }
-.stApp [role="progressbar"] > div > div { background: var(--taste-accent) !important; }
-.stApp hr { border-color: var(--taste-line) !important; }
+[data-testid="stHeader"] { background: var(--taste-ground) !important; color: var(--taste-ink); }
+[data-testid="stHeader"] button { color: inherit !important; }
+.stApp [data-testid="stMain"] { scrollbar-gutter: stable; }
+.stApp .block-container { max-width: 100%; padding: 64px 12px var(--md); }
+@media (min-width: 768px) {
+  .stApp .block-container { padding: 64px var(--lg) var(--xl); }
+}
+.stApp :is(.stVerticalBlock, .stHorizontalBlock) { gap: var(--sm); }
+/* Style-only markdown elements must not participate in the flex gap. */
+.stElementContainer:has([data-testid="stMarkdownContainer"] > style:only-child),
+.stElementContainer:has([id^="ui-theme-"]) { display: none; }
+.stApp hr { margin: var(--sm) 0; border-color: var(--taste-line); }
+.stApp :is(p, li, label, [data-testid="stMarkdownContainer"]) {
+  color: var(--taste-ink); font: var(--body); overflow-wrap: anywhere;
+}
+.stApp :is([data-testid="stCaptionContainer"] p, small, .pe-help-text, .pe-sidebar-label, [data-testid="stWidgetLabel"] p),
+.ui-label {
+  font: var(--caption) !important; color: var(--taste-ink-soft) !important;
+}
+.stApp :is(.pe-sidebar-label, [data-testid="stWidgetLabel"] p), .ui-label { text-transform: uppercase; }
+.stApp :is(h1,h2,h3), .stApp .pe-section-title {
+  font: var(--section) !important; color: var(--taste-ink); padding: 0; margin: 0; overflow-wrap: anywhere;
+}
+.stApp h2 { font: var(--title) !important; }
 .stApp a { color: var(--taste-ink); text-decoration: underline; }
-
-/* legacy page classes + hardcoded inline colours */
-.stApp .pe-section-title { font: 400 24px/24px var(--taste-serif) !important; text-transform: none; letter-spacing: 0; color: var(--taste-ink) !important; }
-.stApp .pe-help-text, .stApp .pe-sidebar-label { font: 400 12px/17px var(--taste-mono) !important; color: var(--taste-ink-soft) !important; text-transform: uppercase; letter-spacing: 0 !important; }
-/* sidebar titles/captions stay legible on the tile ground in both themes */
-section[data-testid="stSidebar"] :is(h1, h2, h3, h4, h5, h6, label p, [data-testid="stCaptionContainer"]) { color: var(--taste-ink) !important; }
-section[data-testid="stSidebar"] .stButton button p { color: inherit !important; }
-.stApp .pe-field-label, .stApp .pe-sidebar-current { font: 500 14px/20px var(--taste-mono) !important; color: var(--taste-ink) !important; }
-
-/* sidebar */
-section[data-testid="stSidebar"] { background: var(--taste-tile) !important; border-right: 1px solid var(--taste-line); }
-section[data-testid="stSidebar"] .stButton button { justify-content: flex-start; width: 100%; background: transparent !important; }
-section[data-testid="stSidebar"] .stButton button:hover:not(:disabled) { background: var(--taste-hov) !important; }
-section[data-testid="stSidebar"] .stButton button[kind="primary"],
-.stApp section[data-testid="stSidebar"] .stButton button[kind="primary"]:hover:not(:disabled) { background: var(--taste-accent) !important; color: #1c1c1c !important; }
-.ui-brand { font: 500 20px/18px var(--taste-dot); letter-spacing: .02em; color: var(--taste-ink); display: flex; align-items: center; gap: 10px; padding: 8px 0; }
-.ui-brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--taste-alert); flex: none; }
-.ui-brand img { width: 28px; height: 28px; border-radius: 50%; background: #000; }
-
-/* layout: fluid, natural scale (no global zoom) */
-.main .block-container { max-width: 100% !important; padding: 1.5rem !important; }
-@media (max-width: 900px) {
-  .main .block-container { padding: 1rem .75rem !important; }
-  .stApp h1 { font-size: 32px !important; line-height: 34px !important; }
-  [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; gap: .5rem; }
-  [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { min-width: min(100%, 260px) !important; flex: 1 1 260px !important; }
+.stApp :is(.material-symbols-rounded,[data-testid="stIconMaterial"]) { font-family: "Material Symbols Rounded" !important; }
+.stApp :is(button, a, input, textarea, [role="switch"], [role="slider"], summary):focus-visible {
+  outline: 2px solid var(--taste-ink) !important; outline-offset: 2px;
 }
+
+/* Controls can grow vertically, including the markdown and tooltip wrappers. */
+:is(.stApp, [data-baseweb="popover"]) :is(.stButton, .stDownloadButton, .stFormSubmitButton,
+    [data-testid="stFileUploaderDropzone"], [data-testid="stPopover"]) button,
+.stApp button[role="tab"] {
+  min-height: 40px; height: auto; min-width: 0; max-width: 100%;
+  border: 1px solid var(--taste-line-strong); border-radius: var(--taste-radius);
+  padding: var(--xs) var(--md); background: var(--taste-raised); color: var(--taste-ink);
+  font: var(--body); white-space: normal; overflow-wrap: anywhere;
+}
+:is(.stApp,[data-baseweb="popover"]) button :is([data-testid="stMarkdownContainer"],p) {
+  font: inherit; color: inherit; min-width: 0; white-space: inherit; overflow-wrap: anywhere;
+}
+.stApp :is(.stButton,.stDownloadButton,[data-testid="stPopover"]) button:hover:not(:disabled),
+.stApp [data-testid="stFileUploaderDropzone"] button:hover { background: var(--taste-tile); color: var(--taste-ink); }
+.stApp :is(.stButton,.stDownloadButton,.stFormSubmitButton) button[kind^="primary"],
+[data-baseweb="popover"] .stButton button[kind="primary"] {
+  color: #1c1c1c; background: var(--taste-accent); border-color: var(--taste-line-strong);
+}
+.stApp .stButton button[kind="primary"]:hover:not(:disabled) { background: #1c1c1c; color: var(--taste-accent); }
+.stApp :is(.stButton,.stDownloadButton) button:disabled {
+  opacity: 1; color: var(--taste-ink-soft); background: var(--taste-tile); border-color: var(--taste-line); cursor: not-allowed;
+}
+.stApp :is([data-testid="stFileUploaderDropzone"], [data-testid="stDataFrame"], [data-testid="stExpander"] details) {
+  border: 1px solid var(--taste-line); border-radius: var(--taste-radius);
+  background: var(--taste-raised); color: var(--taste-ink);
+}
+.stApp [data-testid="stExpander"] summary { padding: var(--sm) var(--md); }
+.stApp [data-testid="stExpander"] summary p { white-space: normal; }
+.stApp [data-testid="stExpander"] summary em { color: var(--taste-ink-soft); }
+.stApp [data-testid="stExpanderDetails"] { padding: var(--sm) var(--md) var(--md) !important; }
+.stApp [data-testid="stFileUploader"] :is(span, small, div) { color: inherit; overflow-wrap: anywhere; }
+
+/* Native inputs have a second, opaque inner wrapper in Streamlit 1.52. */
+:is(.stApp,[data-baseweb="popover"]) :is([data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] > div) {
+  background: var(--taste-raised); border: 1px solid var(--taste-line-strong);
+  border-radius: var(--taste-radius); color: var(--taste-ink);
+}
+:is(.stApp,[data-baseweb="popover"]) :is([data-baseweb="input"], [data-baseweb="textarea"]) :is(input,textarea,div,button),
+.stApp [data-baseweb="select"] :is(input,div,svg) {
+  background: transparent; color: var(--taste-ink); -webkit-text-fill-color: currentColor; font: var(--body);
+}
+:is(.stApp,[data-baseweb="popover"]) :is(input,textarea)::placeholder { color: var(--taste-ink-soft); opacity: 1; }
+.stApp [data-baseweb="tag"] {
+  color: var(--taste-ink) !important; background: var(--taste-tile) !important;
+  max-width: 100%; min-width: 0; height: auto; padding: var(--xs) var(--sm); border-radius: var(--taste-radius);
+}
+.stApp [data-baseweb="tag"] span[title] { font: var(--caption); max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+[data-baseweb="popover"] > div, [data-baseweb="popover"][data-testid="stPopoverBody"],
+[data-baseweb="popover"] :is([role="listbox"],li) {
+  background: var(--taste-raised) !important; color: var(--taste-ink); font: var(--body);
+}
+[data-baseweb="popover"] li:hover, [data-baseweb="popover"] li[aria-selected=true] { background: var(--taste-tile) !important; }
+:is(.stApp,[data-baseweb="popover"]) [data-testid="stAlert"] [role="alert"] {
+  background: var(--taste-tile); color: var(--taste-ink); border-radius: var(--taste-radius);
+}
+:is(.stApp,[data-baseweb="popover"]) [role="alert"]:has([data-testid="stAlertContentError"]) { border: 1px solid var(--taste-alert); }
+
+/* A fluid title column and aligned actions. */
+.st-key-page_toolbar { margin-bottom: var(--sm); }
+.stApp .st-key-page_toolbar .stHorizontalBlock {
+  display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); align-items: center;
+}
+.stApp .st-key-page_toolbar .stHorizontalBlock:has(> :nth-child(3):last-child) {
+  grid-template-columns: repeat(2, minmax(0,1fr));
+}
+.stApp .st-key-page_toolbar .stColumn:first-child { grid-column: 1 / -1; }
+/* Keep Generate against the edge while Download PDF is absent. */
+.st-key-page_toolbar:has(.st-key-p4_generate_btn):not(:has(.st-key-p4_download_btn)) .stColumn:last-child { display: none; }
+.st-key-page_toolbar:has(.st-key-p4_generate_btn):not(:has(.st-key-p4_download_btn)) .stColumn:nth-child(2) {
+  grid-column: 1 / -1;
+}
+.stApp :is(.st-key-page_toolbar,.st-key-domain_entry,[class*="st-key-list_row_"]) .stColumn {
+  min-width: 0; width: 100%; max-width: 100%;
+}
+@media (min-width: 1024px) {
+  .stApp .st-key-page_toolbar .stHorizontalBlock {
+    grid-template-columns: minmax(0,1fr) repeat(3, 144px);
+  }
+  .stApp .st-key-page_toolbar .stHorizontalBlock:has(> :nth-child(3):last-child) {
+    grid-template-columns: minmax(0,1fr) repeat(2, 160px);
+  }
+  .stApp .st-key-page_toolbar .stColumn:first-child { grid-column: auto; }
+  .st-key-page_toolbar:has(.st-key-p4_generate_btn):not(:has(.st-key-p4_download_btn)) .stColumn:nth-child(2) {
+    grid-column: -2 / -1;
+  }
+}
+.stApp .stTabs [role="tablist"] { flex-wrap: wrap; height: auto; gap: var(--xs); padding: 0; }
+.stApp .stTabs button[role="tab"] {
+  background: transparent; border-color: transparent; padding: var(--xs) var(--sm); min-height: 32px;
+}
+.stApp .stTabs button[role="tab"][aria-selected="true"] {
+  color: var(--taste-ground); background: var(--taste-ink);
+}
+.stApp .stTabs :is([data-baseweb="tab-highlight"],[data-baseweb="tab-border"]) { display: none; }
+.stApp .stTabs [role="tabpanel"] { padding-top: var(--md); }
+
+/* Navigation and session controls */
+.stApp [data-testid="stSidebar"] { background: var(--taste-tile); }
+.stApp [data-testid="stSidebarUserContent"] { padding: 0 var(--md) var(--md); }
+.stApp [data-testid="stSidebar"] .stVerticalBlock { gap: var(--xs); }
+.stApp [data-testid="stSidebar"] .stButton button {
+  justify-content: flex-start; text-align: left; background: transparent; border-color: transparent;
+  padding: var(--sm); min-height: 32px;
+}
+.stApp [data-testid="stSidebar"] .stButton button p { text-align: left; }
+.stApp [data-testid="stSidebar"] .stButton button:hover:not(:disabled) { background: var(--taste-raised); }
+.stApp [data-testid="stSidebar"] .stButton button[kind="primary"] {
+  background: var(--taste-ink); color: var(--taste-ground);
+}
+.ui-brand { font: 700 20px/24px var(--taste-mono); display: flex; align-items: center; gap: var(--sm); padding: var(--sm); }
+.ui-brand img { width: 32px; height: 32px; }
+.stApp :is(.pe-sidebar-label,.pe-sidebar-current) { margin: 0 var(--sm); }
+.stApp .pe-sidebar-current { margin-bottom: var(--xs); }
+
+/* Profile controls */
+.stApp .st-key-domain_entry .stHorizontalBlock {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center;
+}
+.st-key-domain_entry .stColumn:first-child { grid-column: 1 / -1; }
+@media (min-width: 900px) {
+  .stApp .st-key-domain_entry .stHorizontalBlock { grid-template-columns: 1fr minmax(240px, 32%) auto; }
+  .st-key-domain_entry .stColumn:first-child { grid-column: auto; }
+}
+.stApp .st-key-domain_codes { margin-top: var(--sm); flex-wrap: wrap; }
+.stApp .st-key-domain_codes .stButton button { padding: var(--xs) var(--sm); min-height: 32px; }
+.stApp [class*="st-key-list_row_"] .stHorizontalBlock {
+  display: grid; grid-template-columns: minmax(0,1fr) 40px;
+}
+.stApp .pe-slider-label { display: flex; align-items: center; gap: var(--sm); justify-content: space-between; margin-top: var(--sm); }
+.pe-slider-badge { background: var(--taste-ink); color: var(--taste-ground); font: var(--caption); padding: var(--xs) var(--sm); border-radius: var(--taste-radius); }
+.pe-swatch { display: inline-block; width: 24px; height: 24px; border: 1px solid var(--taste-ink); vertical-align: middle; margin-left: var(--sm); }
+.stApp [data-testid="stSlider"] :is([data-testid="stTickBarMin"],[data-testid="stTickBarMax"]) { display: none; }
+.stApp [data-testid="stSlider"] [role="slider"] { background: var(--taste-ink); }
 @media (prefers-reduced-motion: reduce) { .stApp * { transition: none !important; animation: none !important; } }
+
+/* Streamlit compensates for a final paragraph margin even on custom markup. */
+.stApp :is(.stMarkdown,[data-testid="stHeading"]) [data-testid="stMarkdownContainer"],
+.stApp .stMarkdown [data-testid="stMarkdownContainer"] > :last-child { margin-bottom: 0; }
+.stApp [data-testid="stSidebarContent"] { padding: 0; }
+.stApp [data-testid="stSidebar"] hr { margin: var(--sm) 0; border-color: transparent; }
+.stApp [data-testid="stHeader"] :is(button,svg) { color: var(--taste-ink) !important; }
+.stApp [data-testid="stSidebar"] :is(.stButton, .stButton button) { width: 100%; }
+.stApp .stButton button, .stApp .stDownloadButton button { gap: var(--sm); }
+.stApp :is(.stButton,.stDownloadButton) button > div { flex: 0 1 auto; width: auto; min-width: 0; }
+.stApp .st-key-domain_codes .stButton button { gap: var(--xs); }
+.stApp [data-testid="stSidebar"] .stButton button > div { justify-content: flex-start; }
+.stApp [data-testid="stSidebar"] .stButton button[disabled] { border-color: transparent; }
+.stApp .stTabs::before, .stApp .stTabs::after { display: none; }
+@media (max-width: 767px) {
+  .stApp :is(.st-key-pe_dup,.st-key-pe_imp_toggle,.st-key-pe_save_top,.st-key-add_domain_code) .stButton button { gap: 0; }
+  .stApp .st-key-page_toolbar h2 { font-size: 32px !important; line-height: 40px !important; }
+}
+
+.stApp [data-testid="stExpander"] details[open] summary,
+.stApp [data-testid="stExpander"] details summary:hover {
+  background: var(--taste-tile) !important; color: var(--taste-ink) !important;
+}
+.stApp [data-testid="stSliderThumbValue"] { color: var(--taste-ink) !important; }
+.stApp [class*="st-key-mc_"] [data-testid="stSliderThumbValue"] { visibility: hidden; }
+.stApp [data-testid="stHeader"] [data-testid="stIconMaterial"] { color: var(--taste-ink); }
+.stApp [data-testid="stSlider"] [data-baseweb="slider"] > div > div:has([role="slider"]) {
+  background: var(--taste-line-strong);
+}
+
+.stApp [data-testid="stSidebar"] [class*="st-key-nav_"] button:disabled::after {
+  content: ""; flex: none; width: 16px; height: 16px; margin-left: auto;
+  background: currentColor; mask: var(--fa-lock) center / contain no-repeat;
+}
+.stApp :is([data-testid="stSidebarCollapseButton"],[data-testid="stWidgetLabel"]) :is(svg,[data-testid="stIconMaterial"]) {
+  color: var(--taste-ink) !important;
+}
+.stApp [data-baseweb="checkbox"]:has(input:not(:checked)) > span:first-child {
+  background: var(--taste-raised); border: 1px solid var(--taste-line-strong);
+}
+.stApp [data-testid="stNumberInputContainer"] {
+  border: 1px solid var(--taste-line-strong); border-radius: var(--taste-radius);
+  background: var(--taste-raised); overflow: hidden;
+}
+.stApp [data-testid="stNumberInputContainer"] [data-baseweb="input"] { border: 0; }
+.stApp [data-testid="stNumberInputContainer"] button {
+  background: var(--taste-raised); color: var(--taste-ink); border-radius: 0;
+}
+.stApp [data-testid="stNumberInputContainer"] button:hover:not(:disabled) { background: var(--taste-tile); }
+.stApp :is([data-testid="stNumberInputContainer"],[data-baseweb="input"],[data-baseweb="textarea"]):has(:disabled:is(input,textarea)),
+.stApp [data-testid="stNumberInputContainer"] button:disabled {
+  background: var(--taste-tile); color: var(--taste-ink-soft); border-color: var(--taste-line); cursor: not-allowed;
+}
+.stApp :is([data-baseweb="input"],[data-baseweb="textarea"]) :is(input,textarea):disabled {
+  color: var(--taste-ink-soft); cursor: not-allowed; opacity: 1;
+}
+.stApp [data-testid="stNumberInputContainer"]:focus-within { outline: 2px solid var(--taste-ink); }
+.stApp [data-testid="stCode"] :is(pre,button) { background: var(--taste-raised); color: var(--taste-ink); }
+.stApp [data-testid="stCode"] :is(code,code span) { color: var(--taste-ink) !important; font: var(--body); }
+.stApp [data-testid="stCode"] code .key { font-weight: 700; }
+.stApp [class*="st-key-mc_"] [data-baseweb="slider"] > div { padding: var(--sm) 0; }
+.stApp [class*="st-key-mc_"] [data-testid="stSlider"] { margin-top: calc(-1 * var(--xs)); }
+@media (max-width: 767px) {
+  .stApp .st-key-page_toolbar .stHorizontalBlock:has(.st-key-pe_dup) { grid-template-columns: repeat(3, 48px); }
+  .stApp .st-key-page_toolbar .stHorizontalBlock:has(.st-key-pe_dup) .stColumn:first-child { min-width: max-content; }
+  .stApp :is(.st-key-pe_dup,.st-key-pe_imp_toggle,.st-key-pe_save_top,.st-key-add_domain_code) .stButton button {
+    min-height: 48px; padding: var(--sm);
+  }
+}
+
+
+/* Summary cards stretch together only when they share a row. */
+.stApp .stHorizontalBlock:has(> .stColumn [class*="_card"]) {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: var(--md);
+  align-items: stretch; margin-bottom: var(--sm);
+}
+.stApp .stHorizontalBlock:has(> .stColumn [class*="_card"]) > .stColumn {
+  width: 100%; min-width: 0;
+}
+.stApp :is(.st-key-p1_upload_card,.st-key-p2_upload_card,.st-key-p3_action_card,
+    .st-key-p1_counts_card,.st-key-p2_counts_card,.st-key-p3_rate_card,
+    .st-key-p1_category_card,.st-key-p2_bytype_card,.st-key-p3_bytype_card,.st-key-p3_annotation_detail) {
+  background: var(--taste-raised); color: var(--taste-ink); border: 1px solid var(--taste-line);
+  padding: var(--md); border-radius: var(--taste-radius); height: 100%;
+}
+@media (min-width: 1024px) {
+  .stApp .stHorizontalBlock:has(> .stColumn [class*="_card"]) {
+    grid-template-columns: minmax(0, 1.5fr) repeat(2,minmax(0,1fr));
+  }
+}
+.ui-filename { overflow-wrap: anywhere; }
+.ui-value { font: 700 24px/32px var(--taste-mono); }
+:is(.ui-value,.ui-filename) + .ui-label { margin-top: var(--md); }
+.ui-count { display: flex; gap: var(--sm); justify-content: space-between; align-items: center; }
+.ui-count + .ui-count { margin-top: var(--xs); }
+.ui-badge, .p3-status-approved, .p3-status-repairing {
+  display: inline-block; max-width: 100%; overflow-wrap: anywhere;
+  background: var(--taste-tile); color: var(--taste-ink); font: var(--caption);
+  padding: var(--xs) var(--sm); border-radius: var(--taste-radius);
+}
+.p3-status-approved { color: var(--taste-success); }
+.p3-status-repairing { color: var(--taste-alert); }
+.stApp [data-testid="stFileUploaderDropzoneInstructions"] :is(span,small) {
+  white-space: normal; overflow-wrap: anywhere;
+}
+.stApp [data-testid="stFileUploaderDropzone"] { padding: var(--sm); height: auto; gap: var(--sm); }
+.stApp [data-testid="stFileUploaderDropzone"] > :is(span,button) { flex-shrink: 0; max-width: 100%; }
+.stApp [data-testid="stFileUploaderFileName"] { white-space: normal; overflow-wrap: anywhere; }
+.stApp [class*="_pgwrap"] .stHorizontalBlock { gap: var(--xs); flex-wrap: wrap; }
+.stApp [class*="_pgwrap"] .stButton button { padding: var(--xs) var(--sm); min-width: 40px; }
+
+/* Match records reflow on available row width, including beside the field picker. */
+.stApp [class*="st-key-row_"] {
+  container-type: inline-size; padding: var(--sm); border-radius: var(--taste-radius);
+  background: var(--taste-raised); border: 1px solid var(--taste-line);
+}
+.stApp [class*="st-key-row_"] .stHorizontalBlock {
+  display: grid; align-items: center; grid-template-columns: 1fr auto 40px;
+  grid-template-areas: "kind kind action" "source source source" "target target target" "confidence status status";
+}
+.stApp [class*="st-key-row_"] .stColumn { width: 100%; min-width: 0; }
+[class*="st-key-row_"] .stColumn:nth-child(1) { grid-area: kind; }
+[class*="st-key-row_"] .stColumn:nth-child(2) { grid-area: source; }
+[class*="st-key-row_"] .stColumn:nth-child(3) { grid-area: target; }
+[class*="st-key-row_"] .stColumn:nth-child(4) { grid-area: confidence; }
+[class*="st-key-row_"] .stColumn:nth-child(5) { grid-area: status; }
+[class*="st-key-row_"] .stColumn:nth-child(6) { grid-area: action; }
+@container (min-width: 480px) {
+  .stApp [class*="st-key-row_"] .stHorizontalBlock {
+    grid-template-columns: 128px 1fr 104px 40px;
+    grid-template-areas: "kind source status action" "confidence target target target";
+  }
+}
+@container (min-width: 768px) {
+  .stApp [class*="st-key-row_"] .stHorizontalBlock {
+    grid-template-columns: 128px 1fr 1fr 64px 104px 40px;
+    grid-template-areas: "kind source target confidence status action";
+  }
+}
+.stApp .st-key-p3_drawer_header_wrap { align-items: center; justify-content: space-between; }
+.stApp :is([class*="st-key-p3_pick_"],[class*="st-key-p3_picksel_"]) .stButton button {
+  text-align: left; justify-content: flex-start; white-space: pre-line;
+}
+.stApp [class*="st-key-p3_picksel_"] .stButton button { background: var(--taste-tile); border-color: var(--taste-ink); }
+.stApp [data-testid="stMetric"] {
+  border: 1px solid var(--taste-line);
+  padding: var(--md); background: var(--taste-raised); border-radius: var(--taste-radius); height: 100%;
+  display: flex; flex-direction: column; justify-content: space-between;
+}
+.stApp [data-testid="stMetric"] :is(label,p,div) { white-space: normal; overflow-wrap: anywhere; color: var(--taste-ink); }
+.stApp [data-testid="stMetricValue"] div { font: 700 24px/32px var(--taste-mono); }
+.stApp .stHorizontalBlock:has([data-testid="stMetric"]) {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: stretch;
+}
+.stApp .stHorizontalBlock:has([data-testid="stMetric"]) .stColumn { min-width: 0; width: 100%; }
+@media (min-width: 1024px) {
+  .stApp .stHorizontalBlock:has([data-testid="stMetric"]) { grid-template-columns: repeat(5,minmax(0,1fr)); }
+}
+
+/* CSV upload uses Streamlit's native picker inside the page toolbar. */
+.stApp .st-key-page_toolbar [data-testid="stFileUploaderDropzone"] {
+  background: transparent; padding: 0; min-height: 0; border: 0;
+}
+.st-key-page_toolbar :is([data-testid="stFileUploaderDropzoneInstructions"], [data-testid="stFileUploaderFile"]) {
+  display: none;
+}
+.stApp .st-key-page_toolbar [data-testid="stFileUploaderDropzone"] > span,
+.stApp .st-key-page_toolbar [data-testid="stFileUploaderDropzone"] button { width: 100%; }
+.stApp .st-key-page_toolbar [data-testid="stFileUploaderDropzone"] button {
+  font-size: 0; padding: var(--xs) var(--sm); gap: var(--xs);
+}
+.st-key-page_toolbar [data-testid="stFileUploaderDropzone"] button::after {
+  content: "Import CSV"; font: var(--body); color: var(--taste-ink);
+}
+.stApp .st-key-page_toolbar :is(.stDownloadButton,.stButton) button { padding-inline: var(--sm); }
+.stApp [data-testid="stWidgetLabel"] { height: auto; }
+.stApp [data-testid="stMetricLabel"] {
+  min-height: var(--xl); height: auto; align-items: flex-start;
+}
+.stApp [data-testid="stMetricLabel"] p { font: var(--caption); color: var(--taste-ink-soft); text-transform: uppercase; }
+.stApp [data-testid="stMetricValue"] { margin-top: auto; }
+@media (max-width: 1023px) {
+  .stApp .stHorizontalBlock:has([data-testid="stMetric"]) > .stColumn:last-child { grid-column: 1 / -1; }
+}
+.stApp [data-testid="stWidgetLabel"] :is([data-testid="stTooltipIcon"],svg) {
+  stroke: var(--taste-ink); color: var(--taste-ink); opacity: 1;
+}
+.stApp [data-baseweb="checkbox"]:has(input:checked) > span:first-child {
+  border-color: var(--taste-line-strong); background-color: #1c1c1c;
+}
+.stApp [class*="_pgwrap"] .stButton button { gap: 0; }
+
+
+.stApp [data-testid="stCaptionContainer"] { opacity: 1; }
+.stApp [data-baseweb="select"] > div { background: var(--taste-raised); }
+.stApp [data-testid="stLayoutWrapper"]:has(> [class*="_card"]) { flex: 1; }
+.stApp .stHorizontalBlock:has([data-testid="stMetric"]) .stElementContainer { flex: 1; }
+.stApp .stHorizontalBlock:has([data-testid="stMetric"]) .stElementContainer > div { height: 100%; }
+.stApp .stHorizontalBlock:has(.st-key-p3_filter_type) {
+  display: grid; grid-template-columns: minmax(0,1fr); align-items: start;
+}
+.stApp .stHorizontalBlock:has(.st-key-p3_filter_type) > .stColumn { width: 100%; min-width: 0; margin: 0; }
+.stApp .st-key-p3_batch_approve button { padding-inline: var(--sm); }
+@media (min-width: 1024px) {
+  .stApp .stHorizontalBlock:has(.st-key-p3_filter_type) {
+    grid-template-columns: minmax(0,1.5fr) minmax(0,1fr) 264px;
+  }
+  .stApp .stHorizontalBlock:has(.st-key-p3_filter_type) > .stColumn:last-child { padding-top: 28px; }
+}
+.stApp .stHorizontalBlock:has(.st-key-p3_drawer_header_wrap) > .stColumn { min-width: 0; }
+@media (max-width: 1023px) {
+  .stApp .stHorizontalBlock:has(.st-key-p3_drawer_header_wrap) { display: grid; grid-template-columns: minmax(0,1fr); }
+  .stApp .stHorizontalBlock:has(.st-key-p3_drawer_header_wrap) > .stColumn { width: 100%; }
+}
+.stApp [data-baseweb="select"] [data-baseweb="tag"] span { color: var(--taste-ink); }
+.stApp [data-testid="stFileUploaderDropzone"] [data-testid="stFileUploaderDropzoneInstructions"] { min-width: 0; }
+
+
+/* Keep the two preview images on a shared baseline, including on phones. */
+.stApp :is(.st-key-pair_preview,.st-key-pair_actions) .stHorizontalBlock {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: end;
+}
+.stApp :is(.st-key-pair_preview,.st-key-pair_actions) .stColumn { width: 100%; min-width: 0; }
+.st-key-pair_preview .ui-label { min-height: var(--xl); }
+.stApp .st-key-add_domain_code .stButton button { min-width: 48px; }
+.stApp [data-testid="stCode"] code { white-space: pre-wrap !important; overflow-wrap: anywhere; }
+
+
+/* Font Awesome masks use the control's foreground in both themes. */
+.st-key-pe_dup { --icon: var(--fa-copy); }
+:is(.st-key-pe_imp_toggle,[class*="_csv_upload"]) { --icon: var(--fa-file-import); }
+.st-key-pe_save_top { --icon: var(--fa-floppy-disk); }
+.st-key-add_domain_code { --icon: var(--fa-plus); }
+[class*="st-key-ws_rename_btn_"] { --icon: var(--fa-pen); }
+[class*="st-key-p3_repairopen_"] { --icon: var(--fa-rotate-left); }
+[class*="st-key-"][class*="_pgprev"] { --icon: var(--fa-chevron-left); }
+[class*="st-key-"][class*="_pgnext"] { --icon: var(--fa-chevron-right); }
+:is([class*="st-key-ws_del_btn_"],[class*="st-key-del_row_"],.st-key-p3_drawer_close,.st-key-domain_codes) { --icon: var(--fa-xmark); }
+:is(.st-key-p4_download_btn,.st-key-p4_qc_download_btn,.st-key-yaml_download,[class*="_export_btn"]) { --icon: var(--fa-download); }
+:is(.st-key-pe_dup,.st-key-pe_imp_toggle,.st-key-pe_save_top,.st-key-add_domain_code,
+    [class*="st-key-ws_rename_btn_"],[class*="st-key-ws_del_btn_"],[class*="st-key-del_row_"],
+    [class*="st-key-p3_repairopen_"],.st-key-p3_drawer_close,[class*="_pgprev"],[class*="_pgnext"],
+    .st-key-p4_download_btn,.st-key-p4_qc_download_btn,.st-key-yaml_download,[class*="_export_btn"],[class*="_csv_upload"]) button::before,
+.st-key-domain_codes button::after {
+  content: ""; mask: var(--icon) center / contain no-repeat; background: currentColor;
+  width: 16px; height: 16px; flex: none;
+}
+:is([class*="st-key-ws_rename_btn_"],[class*="st-key-ws_del_btn_"],[class*="st-key-del_row_"],
+    [class*="st-key-p3_repairopen_"],.st-key-p3_drawer_close,[class*="_pgprev"],[class*="_pgnext"]) .stButton button {
+  padding: 0; gap: 0; width: 40px; min-width: 40px; justify-content: center;
+}
+:is([class*="st-key-ws_rename_btn_"],[class*="st-key-ws_del_btn_"],[class*="st-key-del_row_"],
+    [class*="st-key-p3_repairopen_"],.st-key-p3_drawer_close,[class*="_pgprev"],[class*="_pgnext"]) button p {
+  position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
+}
+[data-baseweb="popover"] .stHorizontalBlock:has([class*="st-key-ws_pick_"]) {
+  display: grid; grid-template-columns: minmax(0,1fr) 40px 40px; gap: var(--xs);
+}
+[data-baseweb="popover"] .stHorizontalBlock:has([class*="st-key-ws_pick_"]) .stColumn { width: 100%; min-width: 0; }
+@media (max-width: 767px) {
+  :is(.st-key-pe_dup,.st-key-pe_imp_toggle,.st-key-pe_save_top,.st-key-add_domain_code) button p {
+    position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
+  }
+}
+
 """
 
 
@@ -185,7 +511,7 @@ def inject_theme() -> None:
     theme = current_theme()
     st.markdown(
         # Streamlit gives no hook on .stApp, so a hidden marker + :has() carries the theme.
-        f"<style>{_FONTS}{_TOKENS}{_COMPONENTS}</style><div id='ui-theme-{theme}' hidden></div>",
+        f"<style>{_FONTS}{_icon_css()}{_COMPONENTS}</style><div id='ui-theme-{theme}' hidden></div>",
         unsafe_allow_html=True,
     )
 
@@ -194,7 +520,7 @@ def render_theme_toggle() -> None:
     """Sidebar control: switch light/dark. Pressed state is announced via the label."""
     theme = current_theme()
     target = "dark" if theme == "light" else "light"
-    if st.button(f"Theme: {theme} → {target}", key="ui_theme_toggle", use_container_width=True,
+    if st.button(f"Use {target} theme", key="ui_theme_toggle", use_container_width=True,
                  help="Switch between the light and dark themes"):
         st.session_state["ui_theme"] = target
         st.rerun()

@@ -14,28 +14,18 @@ from ui.components import render_page_navigator_windowed
 from ui.loader import clear_loader, loader_html
 
 
-def _inject_page_css() -> None:
-    st.markdown(
-        """
-        <style>
-        /* Phase 4 action buttons: full width; look comes from ui/theme.py */
-        .st-key-p4_download_btn button { width: 100% !important; }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
 def render_phase4() -> None:
     """Render Phase 4: Output page."""
     phases = st.session_state.get("phases_complete", {})
     if not phases.get(3):
+        st.header("Phase 4: Generate Output aCRF")
         st.warning("Phase 3 must be complete before generating output.")
         return
 
     matches = st.session_state.get("matches", [])
     approved = [m for m in matches if m.status == "approved"]
     if not approved:
+        st.header("Phase 4: Generate Output aCRF")
         st.warning(
             "No approved matches found. Go to Phase 3 to approve matches before generating output."
         )
@@ -87,8 +77,6 @@ def _render_qc_summary(qc_report: dict | None) -> None:
 
 def _render_topbar(matches: list[MatchRecord]) -> None:
     """Header + toolbar: Generate | Download PDF."""
-    st.header("Phase 4: Generate Output aCRF")
-
     session = st.session_state.get("session")
     profile = st.session_state.get("profile")
     annotations = st.session_state.get("annotations", [])
@@ -97,11 +85,13 @@ def _render_topbar(matches: list[MatchRecord]) -> None:
     target_pdf_path = st.session_state.get("target_pdf_path")
     output_pdf_path = st.session_state.get("output_pdf_path")
 
-    _, tb_generate, tb_download = st.columns([5, 1, 1], gap="small")
+    with st.container(key="page_toolbar"):
+        title, tb_generate, tb_download = st.columns([5, 1, 1])
+        title.header("Phase 4: Generate Output aCRF")
 
     with tb_generate:
         disabled = not session or target_pdf_path is None or not target_pdf_path.exists()
-        if st.button("Generate", key="p4_generate_btn", use_container_width=True, disabled=disabled):
+        if st.button("Generate", key="p4_generate_btn", type="primary", use_container_width=True, disabled=disabled):
             out_path = session.workspace / "output_acrf.pdf"
             _loader_ph = st.empty()
             _loader_ph.html(loader_html("Writing annotations to target PDF…"))

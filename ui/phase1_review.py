@@ -11,6 +11,8 @@ from src.extractor import extract_annotations, extract_arrows
 from src.field_parser import extract_fields
 from src.models import AnnotationRecord, FieldRecord
 from ui.components import (
+    render_breakdown,
+    render_totals,
     get_pdf_page_count,
     invalidate_phases,
     render_page_navigator_windowed,
@@ -34,59 +36,7 @@ def render_phase1(profiles_dir: Path) -> None:
     # ── Topbar ───────────────────────────────────────────────────────────────
     _render_topbar(annotations, session)
 
-    # ── Fixed-height card row CSS ─────────────────────────────────────────────
-    st.markdown(
-        """
-        <style>
-        /* Pin all three top-row bordered containers to the same fixed height */
-        .st-key-p1_upload_card,
-        .st-key-p1_counts_card,
-        .st-key-p1_category_card {
-            min-height: 220px !important;
-            height: 220px !important;
-            box-sizing: border-box !important;
-        }
-        .st-key-p1_upload_card > div[data-testid="stVerticalBlock"],
-        .st-key-p1_counts_card > div[data-testid="stVerticalBlock"],
-        .st-key-p1_category_card > div[data-testid="stVerticalBlock"] {
-            min-height: 204px !important;
-            height: 100% !important;
-        }
-        /* Remove default top margin Streamlit adds before bordered containers */
-        .st-key-p1_upload_card,
-        .st-key-p1_counts_card,
-        .st-key-p1_category_card {
-            margin-top: 0 !important;
-        }
-        /* Card surfaces and buttons come from the theme tokens (ui/theme.py) */
-        .st-key-p1_counts_card,
-        .st-key-p1_category_card,
-        .st-key-p1_upload_card {
-            background: var(--taste-raised) !important;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    # ── Single HTML row for all three section headers (guarantees same baseline) ──
-    _hdr = (
-        "font-size:12px;font-weight:700;"
-        "color:var(--taste-ink);text-transform:uppercase;"
-        "margin:0;padding:0;"
-    )
-    st.markdown(
-        f'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:1rem;'
-        f'margin-bottom:6px;">'
-        f'<p style="{_hdr}">Source aCRF PDF</p>'
-        f'<p style="{_hdr}">Counts</p>'
-        f'<p style="{_hdr}">By Category</p>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
-
-    # ── 3-column top row: upload card | counts card | by-category card ────────
-    c1, c2, c3 = st.columns(3, gap="large")
+    c1, c2, c3 = st.columns(3, gap="small")
     with c1:
         _render_upload_card(session, profile, rule_engine)
     with c2:
@@ -108,9 +58,9 @@ def render_phase1(profiles_dir: Path) -> None:
 
 def _render_topbar(annotations: list[AnnotationRecord], session) -> None:
     """Header + toolbar matching Profile Editor pattern."""
-    st.header("Phase 1: Extract Annotations")
-
-    _, tb_export, tb_import_btn = st.columns([5, 1, 1], gap="small")
+    with st.container(key="page_toolbar"):
+        title, tb_export, tb_import_btn = st.columns([5, 1, 1])
+        title.header("Phase 1: Extract Annotations")
 
     with tb_export:
         _p1_export_data: bytes = b""
@@ -170,6 +120,7 @@ def _render_topbar(annotations: list[AnnotationRecord], session) -> None:
 
 def _render_upload_card(session, profile, rule_engine) -> None:
     with st.container(border=True, key="p1_upload_card"):
+        st.subheader("Source aCRF PDF")
         uploaded = st.file_uploader(
             "Source aCRF PDF", type=["pdf"],
             key="phase1_upload", label_visibility="collapsed",
@@ -185,7 +136,7 @@ def _render_upload_card(session, profile, rule_engine) -> None:
         if st.button(
             "Extract Annotations & Fields",
             use_container_width=True,
-            key="p1_extract_btn",
+            key="p1_extract_btn", type="primary",
             disabled=not has_pdf,
         ):
             _loader_ph = st.empty()
@@ -239,38 +190,13 @@ def _render_upload_card(session, profile, rule_engine) -> None:
 # Top row cards
 # ---------------------------------------------------------------------------
 
-_CATEGORY_COLORS = {
-    "sdtm_mapping":  ("#EAF0FF", "#C7D2FE", "#383838"),
-    "domain_label":  ("#F9FBE7", "#B3C419", "#383838"),
-    "not_submitted": ("#E8F5E9", "#38c1b0", "#383838"),
-    "note":          ("#ECEFF1", "#84A6BC", "#383838"),
-    "_exclude":      ("#FFEBE9", "#FFBDBA", "#383838"),
-}
-
-_LABEL_STYLE = (
-    "font-size:11px;font-weight:600;"
-    "color:var(--taste-ink-soft);text-transform:uppercase;margin:0 0 4px 0;"
-)
-_NUMBER_STYLE = (
-    "font-size:32px;font-weight:700;"
-    "color:var(--taste-ink);line-height:1.1;margin:0 0 16px 0;"
-)
-
-
 def _render_counts_card(
     annotations: list[AnnotationRecord],
     source_fields: list[FieldRecord],
 ) -> None:
     """Combined Annotations + Fields count card."""
     with st.container(border=True, key="p1_counts_card"):
-        st.markdown(
-            f'<div style="{_LABEL_STYLE}">Annotations</div>'
-            f'<div style="{_NUMBER_STYLE}">{len(annotations)}</div>'
-            f'<div style="{_LABEL_STYLE}">Fields</div>'
-            f'<div style="{_NUMBER_STYLE.replace("margin:0 0 16px 0", "margin:0")}">'
-            f'{len(source_fields)}</div>',
-            unsafe_allow_html=True,
-        )
+        render_totals("Counts", "Annotations", len(annotations), "Fields", len(source_fields))
 
 
 def _render_category_card(annotations: list[AnnotationRecord]) -> None:
@@ -279,59 +205,10 @@ def _render_category_card(annotations: list[AnnotationRecord]) -> None:
     for a in annotations:
         by_category[a.category] = by_category.get(a.category, 0) + 1
 
-    cat_rows = ""
-    for cat in ["sdtm_mapping", "domain_label", "not_submitted", "note", "_exclude"]:
-        cnt = by_category.get(cat, 0)
-        bg_col, border_col, text_col = _CATEGORY_COLORS.get(cat, ("#F8F8F8", "#CCCCCC", "#383838"))
-        cat_rows += (
-            f'<div style="display:flex;align-items:center;justify-content:space-between;'
-            f'padding:3px 0;font-family:\'Aeonik Mono\',ui-monospace,monospace;font-size:12px;">'
-            f'<span style="background:{bg_col};color:{text_col};border:2px solid {border_col};'
-            f'padding:1px 7px;font-weight:600;">{cat}</span>'
-            f'<strong style="color:var(--taste-ink);">{cnt}</strong>'
-            f'</div>'
-        )
-
     with st.container(border=True, key="p1_category_card"):
-        st.markdown(
-            f'<div style="{_LABEL_STYLE}">By Category</div>'
-            f'{cat_rows}',
-            unsafe_allow_html=True,
-        )
+        render_breakdown("By Category", _ANNOT_CATEGORIES, by_category)
 
 
-# ---------------------------------------------------------------------------
-# Review panel — color dicts (mirroring components.py, inlined to avoid coupling)
-# ---------------------------------------------------------------------------
-
-_ANNOT_LABEL_COLORS = {
-    "sdtm_mapping":  "blue",
-    "domain_label":  "orange",
-    "not_submitted": "green",
-    "note":          "gray",
-    "_exclude":      "red",
-}
-_ANNOT_BG_COLORS = {
-    "sdtm_mapping":  "#EAF0FF",
-    "domain_label":  "#F9FBE7",
-    "not_submitted": "#E8F5E9",
-    "note":          "#f8f8f7",
-    "_exclude":      "#FFEBE9",
-}
-_FIELD_TYPE_COLORS = {
-    "text_field":     "blue",
-    "checkbox":       "green",
-    "date_field":     "orange",
-    "table_row":      "violet",
-    "section_header": "gray",
-}
-_FIELD_TYPE_BG_COLORS = {
-    "text_field":     "#EAF0FF",
-    "checkbox":       "#E8F5E9",
-    "date_field":     "#F9FBE7",
-    "table_row":      "#f8f8f7",
-    "section_header": "#f8f8f7",
-}
 _ANNOT_CATEGORIES = ["sdtm_mapping", "domain_label", "not_submitted", "note", "_exclude"]
 _FIELD_TYPES = ["text_field", "checkbox", "date_field", "table_row", "section_header"]
 
@@ -365,17 +242,10 @@ def _render_review_panel(
             st.info(f"No annotations on page {selected_page}.")
         else:
             for local_idx, (global_idx, annot) in enumerate(page_annots):
-                color = _ANNOT_LABEL_COLORS.get(annot.category, "gray")
-                bg = _ANNOT_BG_COLORS.get(annot.category, "#f8f8f7")
                 badge = annot.category or "—"
-                suffix = (annot.content[:60] if annot.content else annot.anchor_text[:60]) or "—"
-                label = f":{color}[**{badge}**] :gray[*{suffix}*]"
+                suffix = (annot.content if annot.content else annot.anchor_text) or "—"
+                label = f"**{badge}** · {suffix}"
                 container_key = f"p1_annot_p{selected_page}_{local_idx}"
-                st.markdown(
-                    f"<style>.st-key-{container_key} details"
-                    f"{{background:{bg} !important}}</style>",
-                    unsafe_allow_html=True,
-                )
                 with st.container(key=container_key):
                     with st.expander(label, expanded=False):
                         c1, c2 = st.columns(2)
@@ -445,17 +315,10 @@ def _render_review_panel(
             st.info(f"No fields on page {selected_page_f}.")
         else:
             for local_idx, (global_idx, field) in enumerate(page_fields):
-                color = _FIELD_TYPE_COLORS.get(field.field_type, "gray")
-                bg = _FIELD_TYPE_BG_COLORS.get(field.field_type, "#f8f8f7")
                 badge = field.field_type or "—"
-                suffix = field.label[:60] if field.label else "—"
-                label = f":{color}[**{badge}**] :gray[*{suffix}*]"
+                suffix = field.label if field.label else "—"
+                label = f"**{badge}** · {suffix}"
                 container_key = f"p1_field_p{selected_page_f}_{local_idx}"
-                st.markdown(
-                    f"<style>.st-key-{container_key} details"
-                    f"{{background:{bg} !important}}</style>",
-                    unsafe_allow_html=True,
-                )
                 with st.container(key=container_key):
                     with st.expander(label, expanded=False):
                         c1, c2 = st.columns(2)

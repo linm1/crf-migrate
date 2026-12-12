@@ -23,144 +23,6 @@ _EDITOR_DICT_FIELDS = (
 )
 
 
-def _inject_page_css() -> None:
-    """Inject Profile Editor page-scoped CSS classes."""
-    st.markdown(
-        """
-        <style>
-        .pe-section-title { font-size: 18px;
-            font-weight: 400; color: var(--taste-ink);
-            margin: 0 0 4px 0; }
-        .pe-help-text { font-size: 12px; color: var(--taste-ink-soft);
-            margin: -4px 0 8px 0; }
-        .pe-field-label { font-size: 13px; font-weight: 600; color: var(--taste-ink);
-            margin: 0 0 2px 0; }
-        .pe-yaml-header { background: var(--taste-ink); display: flex; align-items: center;
-            justify-content: space-between; padding: 8px 12px; }
-        .pe-yaml-dots { display: flex; gap: 6px; align-items: center; }
-        .pe-yaml-dot { display: inline-block; width: 12px; height: 12px;
-            border-radius: 50% !important; }
-        /* Hide native slider min/max tick labels (we show our own badge) */
-        div[data-testid="stSlider"] [data-testid="stTickBarMin"],
-        div[data-testid="stSlider"] [data-testid="stTickBarMax"] {
-            display: none !important; }
-        /* YAML st.code block: remove extra margin, match terminal aesthetic */
-        div[data-testid="stCode"] {
-            margin-top: 0 !important;
-            border-radius: 0 !important; }
-        .pe-chip { display: inline-flex; align-items: center;
-            background: var(--taste-tile); border: 1px solid var(--taste-line-strong); height: 28px; padding: 0 12px;
-            font-size: 13px; color: var(--taste-ink);
-            border-radius: 9999px; margin: 2px; }
-        /* Domain code badge-buttons: pill shape with inline × */
-        [class*="st-key-del_code_"] button {
-            background: var(--taste-tile) !important;
-            color: var(--taste-ink) !important;
-            border: 1px solid var(--taste-line-strong) !important;
-            padding: 2px 10px !important;
-            font-size: 12px !important;
-            font-family: 'Aeonik Mono', ui-monospace, monospace !important;
-            font-weight: 400 !important;
-            height: auto !important;
-            min-height: 0 !important;
-            line-height: 1.4 !important;
-            white-space: nowrap !important;
-            width: auto !important;
-            outline: none !important; }
-        [class*="st-key-del_code_"] button:hover {
-            background: var(--taste-hov) !important;
-            border-color: var(--taste-ink) !important; }
-        [class*="st-key-del_code_"] { padding: 2px !important; }
-
-        .pe-cat-badge { display: inline-block; background: var(--taste-tile);
-            padding: 2px 8px; font-size: 11px; font-weight: 600;
-            color: var(--taste-ink); }
-        .pe-table-header { font-size: 11px;
-            font-weight: 600; color: var(--taste-ink-soft); text-transform: uppercase;
-            padding: 4px 0 8px 0; }
-        .pe-slider-badge { display: inline-block; background: var(--taste-pill);
-            color: var(--taste-pill-ink); font-size: 11px;
-            padding: 2px 8px; min-width: 40px; text-align: center; }
-        .pe-swatch { display: inline-block; width: 20px; height: 20px;
-            border: 1px solid var(--taste-ink); vertical-align: middle; margin-left: 8px; }
-        .pe-yaml-terminal { background: var(--taste-ink); color: var(--taste-ground);
-            font-family: ui-monospace, Consolas, 'Courier New', monospace;
-            font-size: 12px; padding: 16px; min-height: 300px;
-            overflow-x: auto; white-space: pre; margin: 0;
-            list-style: none !important; }
-        .pe-yaml-filename { font-size: 11px; color: var(--taste-ground);
-            font-family: ui-monospace, monospace; }
-        /* Profile editor inner action buttons (non-topbar): row actions, add buttons */
-        .st-key-add_rule_btn button p, .st-key-add_visit_rule button p,
-        .st-key-add_exclude_pat button p, .st-key-yaml_download button p,
-        .st-key-add_domain_code button p,
-        [class*="st-key-rule_"][class*="_save"] button p,
-        [class*="st-key-rule_"][class*="_del"] button p,
-        [class*="st-key-rule_"][class*="_up"] button p {
-            font-size: 12px !important;
-            font-weight: 400 !important; }
-        /* Rule tester TEST button */
-        .st-key-rt_test_btn button p {
-            font-size: 12px !important;
-            font-weight: 400 !important; }
-        /* Full-width list rows with delete icon */
-        [class*="st-key-list_row_"] {
-            background: var(--taste-tile) !important;
-            border: 1px solid var(--taste-line-strong) !important;
-            padding: 4px 8px !important;
-            margin-bottom: 4px !important; }
-        [class*="st-key-list_row_"]:hover {
-            background: var(--taste-hov) !important; }
-        [class*="st-key-list_row_"] [class*="st-key-del_row_"] button {
-            background: var(--taste-raised) !important;
-            border: 1px solid var(--taste-line-strong) !important;
-            color: var(--taste-ink) !important;
-            font-size: 14px !important;
-            padding: 0 !important;
-            width: 24px !important;
-            height: 24px !important;
-            min-height: 0 !important;
-            line-height: 24px !important;
-            display: flex !important;
-            align-items: center !important;
-            justify-content: center !important; }
-        [class*="st-key-list_row_"] [class*="st-key-del_row_"] button:hover {
-            color: #ffffff !important;
-            background: var(--taste-alert) !important;
-            border-color: var(--taste-alert) !important; }
-        /* Right-align the delete button within its column */
-        [class*="st-key-list_row_"] [class*="st-key-del_row_"] {
-            min-width: 0 !important;
-            padding: 0 !important; }
-        /* stColumn grandparent: flex row, push content to right */
-        [class*="st-key-list_row_"] .stColumn:has([class*="st-key-del_row_"]) {
-            flex: 0 0 30px !important;
-            max-width: 30px !important;
-            min-width: 0 !important;
-            display: flex !important;
-            justify-content: flex-end !important;
-            align-items: center !important;
-            padding-right: 8px !important; }
-        /* stVerticalBlock inside that column: shrink to content and push right */
-        [class*="st-key-list_row_"] .stColumn:has([class*="st-key-del_row_"]) .stVerticalBlock {
-            width: fit-content !important;
-            margin-left: auto !important; }
-        [class*="st-key-list_row_"] [class*="st-key-del_row_"] div[data-testid="stButton"] {
-            display: flex !important;
-            justify-content: flex-end !important; }
-        [class*="st-key-list_row_"] [class*="st-key-del_row_"] div[data-testid="stButton"] button {
-            margin-left: auto !important; }
-        /* Muted labels inside classification rule drawers */
-        [class*="st-key-rule_"] label p,
-        [class*="st-key-rule_"] .stCheckbox label p {
-            color: var(--taste-ink) !important;
-            font-size: 12px !important; }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
 def render_profile_editor(profiles_dir: Path) -> None:
     """Render the full profile editor page."""
     profile_names = list_profiles(profiles_dir)
@@ -173,20 +35,18 @@ def render_profile_editor(profiles_dir: Path) -> None:
     if selected not in profile_names:
         selected = profile_names[0]
 
-    # Title row
-    st.header("Profile Editor")
-
-    # Toolbar row: buttons sized to content
-    _, tb_dup, tb_imp_btn, tb_save = st.columns([5, 1, 1, 1], gap="small")
+    with st.container(key="page_toolbar"):
+        title, tb_dup, tb_imp_btn, tb_save = st.columns([5, 1, 1, 1])
+        title.header("Profile Editor")
     with tb_dup:
-        if st.button("Duplicate", key="pe_dup", use_container_width=True):
+        if st.button("Duplicate", key="pe_dup", help="Duplicate profile", use_container_width=True):
             _duplicate_profile(profiles_dir, selected)
             st.rerun()
     with tb_imp_btn:
-        if st.button("Import", key="pe_imp_toggle", use_container_width=True):
+        if st.button("Import", key="pe_imp_toggle", help="Import YAML profile", use_container_width=True):
             st.session_state["pe_show_import"] = not st.session_state.get("pe_show_import", False)
     with tb_save:
-        save_requested = st.button("Save", key="pe_save_top", use_container_width=True)
+        save_requested = st.button("Save", key="pe_save_top", help="Save profile", type="primary", use_container_width=True)
 
     # File uploader: toggle-revealed below toolbar
     if st.session_state.get("pe_show_import", False):
@@ -307,34 +167,28 @@ def _import_yaml(profiles_dir: Path, uploaded) -> None:
 def _render_domain_codes_tab(draft: dict) -> None:
     codes: list[str] = sorted(draft.get("domain_codes", []))
 
-    # Header row: title | spacer | input | add button
-    h_title, _sp, h_input, h_add = st.columns([3, 2, 2, 1])
+    with st.container(key="domain_entry"):
+        h_title, h_input, h_add = st.columns([3, 2, 1])
     with h_title:
         st.markdown('<p class="pe-section-title">Domain Codes</p>', unsafe_allow_html=True)
     with h_input:
         new_code = st.text_input(
-            "", placeholder="New domain code...",
+            "New domain code", placeholder="New domain code",
             key="new_domain_code", label_visibility="collapsed",
         )
     with h_add:
-        if st.button("+ Add", key="add_domain_code"):
+        if st.button("Add", key="add_domain_code", help="Add domain code"):
             val = new_code.strip().upper()
             if val and val not in codes:
                 draft["domain_codes"] = sorted(codes + [val])
                 st.rerun()
 
-    # Badge-buttons: 10 per row, left-aligned, alphabetically sorted
     if codes:
-        cols_per_row = 10
         to_delete = None
-        for row_start in range(0, len(codes), cols_per_row):
-            row_codes = codes[row_start : row_start + cols_per_row]
-            row_cols = st.columns(cols_per_row)
-            for j, code in enumerate(row_codes):
-                g_idx = row_start + j
-                with row_cols[j]:
-                    if st.button(f"{code} ×", key=f"del_code_{g_idx}", help=f"Remove {code}"):
-                        to_delete = g_idx
+        with st.container(horizontal=True, key="domain_codes"):
+            for index, code in enumerate(codes):
+                if st.button(code, key=f"del_code_{index}", help=f"Remove {code}"):
+                    to_delete = index
         if to_delete is not None:
             draft["domain_codes"] = sorted(c for i, c in enumerate(codes) if i != to_delete)
             st.rerun()
@@ -350,13 +204,7 @@ def _render_classification_rules_tab(draft: dict, profiles_dir: Path, selected: 
     for i, rule in enumerate(rules):
         cond = rule.get("conditions", {})
         cat = rule.get("category", "sdtm_mapping")
-        color = _RULE_LABEL_COLORS.get(cat, "gray")
-        bg = _RULE_BG_COLORS.get(cat, "#ECEFF1")
-        expander_label = f":{color}[**{cat}**] - :gray[*{_cond_summary(cond) or '(empty rule)'}*]"
-        st.markdown(
-            f'<style>.st-key-rule_exp_{i} details{{border-left:6px solid {bg} !important}}</style>',
-            unsafe_allow_html=True,
-        )
+        expander_label = f"**{cat}** · {_cond_summary(cond)}"
         with st.container(key=f"rule_exp_{i}"):
             with st.expander(expander_label):
                 new_cond: dict = {}
@@ -407,7 +255,7 @@ def _render_classification_rules_tab(draft: dict, profiles_dir: Path, selected: 
                     if st.button("Delete", key=f"rule_{i}_del", use_container_width=True):
                         to_delete = i
                 with btn_up:
-                    if i > 0 and st.button("↑ Up", key=f"rule_{i}_up", use_container_width=True):
+                    if i > 0 and st.button("Move up", key=f"rule_{i}_up", use_container_width=True):
                         to_move_up = i
 
     if to_delete is not None:
@@ -418,28 +266,11 @@ def _render_classification_rules_tab(draft: dict, profiles_dir: Path, selected: 
         new_rules[to_move_up - 1], new_rules[to_move_up] = new_rules[to_move_up], new_rules[to_move_up - 1]
         draft["classification_rules"] = new_rules
         st.rerun()
-    if st.button("＋ Add Rule", key="add_rule_btn", use_container_width=True):
+    if st.button("Add Rule", key="add_rule_btn", use_container_width=True):
         draft["classification_rules"] = rules + [
             {"conditions": {"fallback": True}, "category": "sdtm_mapping"}
         ]
         st.rerun()
-
-
-_RULE_LABEL_COLORS = {
-    "sdtm_mapping":  "blue",    # link-blue #007AFF
-    "domain_label":  "orange",  # duck-yellow #FFD700
-    "not_submitted": "green",   # terminal-green #27C93F
-    "note":          "gray",    # terminal-gray #EEEEEE
-    "_exclude":      "red",     # terminal-red #FF5F56
-}
-
-_RULE_BG_COLORS = {
-    "sdtm_mapping":  "#EAF0FF",
-    "domain_label":  "#F9FBE7",
-    "not_submitted": "#E8F5E9",
-    "note":          "#ECEFF1",
-    "_exclude":      "#FFEBE9",
-}
 
 
 def _cond_summary(cond: dict) -> str:
@@ -447,7 +278,8 @@ def _cond_summary(cond: dict) -> str:
     for k, v in cond.items():
         if v is not None and v is not False:
             parts.append(f"{k}={v!r}")
-    return ", ".join(parts[:3]) or "(empty)"
+    return ", ".join(parts) or "(empty)"
+
 
 
 def _render_list_row(
@@ -470,7 +302,7 @@ def _render_list_row(
         with cols[0]:
             content_fn()
         with cols[-1]:
-            return st.button("✕", key=del_key, use_container_width=False)
+            return st.button("Remove row", key=del_key, help="Remove row")
     return False  # unreachable; satisfies type checkers
 
 
@@ -488,7 +320,7 @@ def _render_visit_rules_tab(draft: dict) -> None:
     for i, rule in enumerate(orig_rules):
         def _rule_content(i=i, rule=rule):
             rules[i]["regex"] = st.text_input(
-                "", value=rule.get("regex", ""),
+                f"Visit pattern {i + 1}", value=rule.get("regex", ""),
                 key=f"vr_regex_{i}", label_visibility="collapsed",
             )
         if _render_list_row(i, _rule_content, del_key=f"del_row_vr_{i}", col_ratio=[20, 1], prefix="vr"):
@@ -500,11 +332,9 @@ def _render_visit_rules_tab(draft: dict) -> None:
     else:
         draft["visit_rules"] = rules
 
-    st.markdown('<div class="pe-btn-dark">', unsafe_allow_html=True)
-    if st.button("+ Add Visit Rule", key="add_visit_rule", use_container_width=True):
+    if st.button("Add Visit Rule", key="add_visit_rule", use_container_width=True):
         draft["visit_rules"] = rules + [{"regex": ""}]
         st.rerun()
-    st.markdown('</div>', unsafe_allow_html=True)
 
 
 def _render_form_name_tab(draft: dict) -> None:
@@ -550,12 +380,12 @@ def _render_form_name_tab(draft: dict) -> None:
 
     orig_patterns = list(config.get("exclude_patterns", []))
     patterns = list(orig_patterns)
-    st.markdown('<p style="font-size:13px;font-weight:600;color:var(--taste-ink);margin:0 0 4px 0">Exclude Patterns</p>', unsafe_allow_html=True)
+    st.markdown('<p class="pe-field-label">Exclude Patterns</p>', unsafe_allow_html=True)
     to_delete = None
     for i, pat in enumerate(orig_patterns):
         def _pat_content(i=i, pat=pat):
             new_pat = st.text_input(
-                "", value=pat, key=f"fnr_pat_{i}", label_visibility="collapsed"
+                f"Exclude pattern {i + 1}", value=pat, key=f"fnr_pat_{i}", label_visibility="collapsed"
             )
             patterns[i] = new_pat
         if _render_list_row(i, _pat_content, del_key=f"del_row_fnr_{i}", col_ratio=[6, 1], prefix="fnr"):
@@ -564,7 +394,7 @@ def _render_form_name_tab(draft: dict) -> None:
         config["exclude_patterns"] = [p for j, p in enumerate(orig_patterns) if j != to_delete]
     else:
         config["exclude_patterns"] = patterns
-    if st.button("＋ Add Exclude Pattern", key="add_exclude_pat", use_container_width=True):
+    if st.button("Add Exclude Pattern", key="add_exclude_pat", use_container_width=True):
         config["exclude_patterns"] = patterns + [""]
         draft["form_name_rules"] = config
         st.rerun()
@@ -587,8 +417,7 @@ def _render_matching_tab(draft: dict) -> None:
         # Read live value from session state if slider already rendered, else use config/default
         live_val = float(st.session_state.get(f"mc_{key}", config.get(key, default)))
         st.markdown(
-            f'<div style="display:flex;justify-content:space-between;align-items:center;'
-            f'margin-bottom:2px;margin-top:8px">'
+            '<div class="pe-slider-label">'
             f'  <span class="pe-field-label">{label}</span>'
             f'  <span class="pe-slider-badge">{live_val:.2f}</span>'
             f'</div>',
@@ -683,24 +512,11 @@ def _render_style_tab(draft: dict) -> None:
 def _render_yaml_tab(draft: dict, profiles_dir: Path, name: str) -> None:
     st.markdown('<p class="pe-section-title">YAML View</p>', unsafe_allow_html=True)
     yaml_text = yaml.dump(draft, allow_unicode=True, sort_keys=False)
-    # macOS-style terminal header bar
-    st.markdown(
-        f'<div style="background:var(--taste-tile);border:1px solid var(--taste-line-strong);overflow:hidden;">'
-        f'  <div class="pe-yaml-header">'
-        f'    <div class="pe-yaml-dots">'
-        f'      <span class="pe-yaml-dot" style="background:#FF5F56"></span>'
-        f'      <span class="pe-yaml-dot" style="background:#FFBD2E"></span>'
-        f'      <span class="pe-yaml-dot" style="background:#27C93F"></span>'
-        f'    </div>'
-        f'    <span class="pe-yaml-filename">{name}.yaml</span>'
-        f'  </div>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
+    st.caption(f"{name}.yaml")
     # Use st.code for proper IDE-style display (no markdown list parsing)
     st.code(yaml_text, language="yaml")
     st.download_button(
-        "↓ Download YAML",
+        "Download YAML",
         data=yaml_text.encode("utf-8"),
         file_name=f"{name}.yaml",
         mime="text/yaml",

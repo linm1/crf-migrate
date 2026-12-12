@@ -10,6 +10,8 @@ from src.csv_handler import export_fields_csv, import_fields_csv
 from src.field_parser import extract_fields
 from src.models import FieldRecord
 from ui.components import (
+    render_breakdown,
+    render_totals,
     get_pdf_page_count,
     invalidate_phases,
     render_page_navigator_windowed,
@@ -17,34 +19,7 @@ from ui.components import (
 from ui.loader import clear_loader, loader_html
 
 # ---------------------------------------------------------------------------
-# Color dicts (mirroring components.py, inlined to avoid coupling)
-# ---------------------------------------------------------------------------
-
-_FIELD_TYPE_COLORS = {
-    "text_field":     "blue",
-    "checkbox":       "green",
-    "date_field":     "orange",
-    "table_row":      "violet",
-    "section_header": "gray",
-}
-_FIELD_TYPE_BG_COLORS = {
-    "text_field":     "rgba(111,194,255,0.12)",
-    "checkbox":       "rgba(39,201,63,0.07)",
-    "date_field":     "rgba(255,222,0,0.10)",
-    "table_row":      "rgba(150,80,255,0.06)",
-    "section_header": "rgba(238,238,238,0.35)",
-}
 _FIELD_TYPES = ["text_field", "checkbox", "date_field", "table_row", "section_header"]
-
-_LABEL_STYLE = (
-    "font-size:11px;font-weight:600;"
-    "color:var(--taste-ink-soft);text-transform:uppercase;margin:0 0 4px 0;"
-)
-_NUMBER_STYLE = (
-    "font-size:32px;font-weight:700;"
-    "color:var(--taste-ink);line-height:1.1;margin:0 0 16px 0;"
-)
-
 
 # ---------------------------------------------------------------------------
 # Main entry point
@@ -65,52 +40,7 @@ def render_phase2(profiles_dir: Path) -> None:
     # ── Topbar ────────────────────────────────────────────────────────────────
     _render_topbar(fields, session)
 
-    # ── Fixed-height card row CSS ─────────────────────────────────────────────
-    st.markdown(
-        """
-        <style>
-        .st-key-p2_upload_card,
-        .st-key-p2_counts_card,
-        .st-key-p2_bytype_card {
-            min-height: 220px !important;
-            height: 220px !important;
-            box-sizing: border-box !important;
-            margin-top: 0 !important;
-        }
-        .st-key-p2_upload_card > div[data-testid="stVerticalBlock"],
-        .st-key-p2_counts_card > div[data-testid="stVerticalBlock"],
-        .st-key-p2_bytype_card > div[data-testid="stVerticalBlock"] {
-            min-height: 204px !important;
-            height: 100% !important;
-        }
-        .st-key-p2_counts_card,
-        .st-key-p2_bytype_card,
-        .st-key-p2_upload_card {
-            background: var(--taste-raised) !important;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    # ── Single HTML row for section headers ───────────────────────────────────
-    _hdr = (
-        "font-size:12px;font-weight:700;"
-        "color:var(--taste-ink);text-transform:uppercase;"
-        "margin:0;padding:0;"
-    )
-    st.markdown(
-        f'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:1rem;'
-        f'margin-bottom:6px;">'
-        f'<p style="{_hdr}">Target CRF PDF</p>'
-        f'<p style="{_hdr}">Counts</p>'
-        f'<p style="{_hdr}">By Type</p>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
-
-    # ── 3-column top row ──────────────────────────────────────────────────────
-    c1, c2, c3 = st.columns(3, gap="large")
+    c1, c2, c3 = st.columns(3, gap="small")
     with c1:
         _render_upload_card(session, profile, rule_engine)
     with c2:
@@ -131,9 +61,9 @@ def render_phase2(profiles_dir: Path) -> None:
 
 def _render_topbar(fields: list[FieldRecord], session) -> None:
     """Header + Export/Import CSV toolbar."""
-    st.header("Phase 2: Extract Fields")
-
-    _, tb_export, tb_import_btn = st.columns([5, 1, 1], gap="small")
+    with st.container(key="page_toolbar"):
+        title, tb_export, tb_import_btn = st.columns([5, 1, 1])
+        title.header("Phase 2: Extract Fields")
 
     with tb_export:
         _p2_export_data: bytes = b""
@@ -193,6 +123,7 @@ def _render_topbar(fields: list[FieldRecord], session) -> None:
 
 def _render_upload_card(session, profile, rule_engine) -> None:
     with st.container(border=True, key="p2_upload_card"):
+        st.subheader("Target CRF PDF")
         uploaded = st.file_uploader(
             "Target CRF PDF", type=["pdf"],
             key="phase2_upload", label_visibility="collapsed",
@@ -208,7 +139,7 @@ def _render_upload_card(session, profile, rule_engine) -> None:
         if st.button(
             "Extract Fields",
             use_container_width=True,
-            key="p2_extract_btn",
+            key="p2_extract_btn", type="primary",
             disabled=not has_pdf,
         ):
             _loader_ph = st.empty()
@@ -250,13 +181,7 @@ def _render_counts_card(fields: list[FieldRecord]) -> None:
     forms = len({f.form_name for f in fields if f.form_name})
 
     with st.container(border=True, key="p2_counts_card"):
-        st.markdown(
-            f'<div style="{_LABEL_STYLE}">Forms</div>'
-            f'<div style="{_NUMBER_STYLE}">{forms}</div>'
-            f'<div style="{_LABEL_STYLE}">Fields</div>'
-            f'<div style="{_NUMBER_STYLE}">{len(fields)}</div>',
-            unsafe_allow_html=True,
-        )
+        render_totals("Counts", "Forms", forms, "Fields", len(fields))
 
 
 def _render_bytype_card(fields: list[FieldRecord]) -> None:
@@ -265,33 +190,8 @@ def _render_bytype_card(fields: list[FieldRecord]) -> None:
     for f in fields:
         by_type[f.field_type] = by_type.get(f.field_type, 0) + 1
 
-    _color_hex = {
-        "blue":   ("#EEF2FF", "#C7D2FE", "#383838"),   # Periwinkle (text_field)
-        "green":  ("#E8F5E9", "#38c1b0", "#383838"),   # Mint (checkbox)
-        "orange": ("#F9FBE7", "#B3C419", "#383838"),   # Lime (date_field)
-        "violet": ("#F7F1FF", "#B291DE", "#383838"),   # Lavender (table_row)
-        "gray":   ("#ECEFF1", "#84A6BC", "#383838"),   # Slate (section_header)
-    }
-    type_rows = ""
-    for ft in _FIELD_TYPES:
-        cnt = by_type.get(ft, 0)
-        color = _FIELD_TYPE_COLORS.get(ft, "gray")
-        bg_col, border_col, text_col = _color_hex.get(color, ("#F1F5F9", "#CBD5E1", "#475569"))
-        type_rows += (
-            f'<div style="display:flex;align-items:center;justify-content:space-between;'
-            f'padding:3px 0;font-family:&quot;Aeonik Mono&quot;,ui-monospace,monospace;font-size:12px;">'
-            f'<span style="background:{bg_col};color:{text_col};border:2px solid {border_col};'
-            f'padding:1px 7px;font-weight:600;">{ft}</span>'
-            f'<strong style="color:var(--taste-ink);">{cnt}</strong>'
-            f'</div>'
-        )
-
     with st.container(border=True, key="p2_bytype_card"):
-        st.markdown(
-            f'<div style="{_LABEL_STYLE}">By Type</div>'
-            f'{type_rows}',
-            unsafe_allow_html=True,
-        )
+        render_breakdown("By Type", _FIELD_TYPES, by_type)
 
 
 # ---------------------------------------------------------------------------
@@ -311,12 +211,7 @@ def _render_review_panel(
         except Exception:
             total_pages = max((f.page for f in fields), default=1)
 
-    # Header row
-    st.markdown(
-        '<p style="font-size:15px;font-weight:700;'
-        'color:var(--taste-ink);margin:0 0 4px 0;">Review Fields</p>',
-        unsafe_allow_html=True,
-    )
+    st.subheader("Review Fields")
     # Paginator as its own full-width row
     selected_page = render_page_navigator_windowed(total_pages, key="phase2_nav")
 
@@ -326,17 +221,10 @@ def _render_review_panel(
         st.info(f"No fields on page {selected_page}.")
     else:
         for local_idx, (global_idx, field) in enumerate(page_fields):
-            color = _FIELD_TYPE_COLORS.get(field.field_type, "gray")
-            bg = _FIELD_TYPE_BG_COLORS.get(field.field_type, "rgba(238,238,238,0.18)")
             badge = field.field_type or "—"
-            suffix = field.label[:60] if field.label else "—"
-            label = f":{color}[**{badge}**] :gray[*{suffix}*]"
+            suffix = field.label if field.label else "—"
+            label = f"**{badge}** · {suffix}"
             container_key = f"p2_field_p{selected_page}_{local_idx}"
-            st.markdown(
-                f"<style>.st-key-{container_key} details"
-                f"{{background:{bg} !important}}</style>",
-                unsafe_allow_html=True,
-            )
             with st.container(key=container_key):
                 with st.expander(label, expanded=False):
                     c1, c2 = st.columns(2)
