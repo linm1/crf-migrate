@@ -3,7 +3,7 @@
 A Python desktop tool for migrating SDTM annotations between annotated CRF (aCRF) PDF versions in clinical trials. Built with a Streamlit UI and a configurable YAML rule engine — no code changes are needed when adapting to new CRF formats or EDC systems.
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![Streamlit](https://img.shields.io/badge/streamlit-1.40%2B-red)
+![Streamlit](https://img.shields.io/badge/streamlit-1.48%2B-red)
 ![Tests](https://img.shields.io/badge/tests-484%20passing-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-92%25-green)
 

@@ -527,6 +527,9 @@ body:has(#ui-theme-dark) {
   [data-testid="stDialog"] .stHorizontalBlock:has(> .stColumn .st-key-p3_annotation_detail) {
     grid-template-columns: minmax(0,1fr) 360px;
   }
+}
+/* 898px = 360px of dialog chrome + 538px, the height of a 380px-wide A4 page (380 * 842 / 595). */
+@media (min-width: 1024px) and (min-height: 898px) {
   /* The previews stay in view while the dialog scrolls the field list. */
   [data-testid="stDialog"] .stHorizontalBlock:has(> .stColumn .st-key-p3_annotation_detail) > .stColumn:first-child {
     position: sticky; top: 0; align-self: start;

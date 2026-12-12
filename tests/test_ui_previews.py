@@ -102,7 +102,8 @@ def test_render_page_with_box_zoom_crops_to_a_band_that_keeps_the_box():
 def test_render_page_with_box_zoom_without_a_box_shows_the_full_page():
     full = render_page_with_box(FIXTURE, 1, [0, 0, 0, 0])
     assert render_page_with_box(FIXTURE, 1, [0, 0, 0, 0], zoom_to_box=True) == full
-    assert render_page_with_box(FIXTURE, 1, [9000, 9000, 9100, 9100], zoom_to_box=True) is not None
+    off_page = [9000, 9000, 9100, 9100]
+    assert render_page_with_box(FIXTURE, 1, off_page, zoom_to_box=True) == render_page_with_box(FIXTURE, 1, off_page)
 
 
 def test_render_page_with_box_zoom_follows_the_box_on_a_rotated_page(tmp_path):
@@ -111,5 +112,8 @@ def test_render_page_with_box_zoom_follows_the_box_on_a_rotated_page(tmp_path):
     rotated = tmp_path / "rotated.pdf"
     doc.save(rotated)
     doc.close()
-    png = render_page_with_box(rotated, 1, [100.0, 700.0, 300.0, 740.0], width_px=600, zoom_to_box=True)
-    assert _red_pixels(png) > 100
+    rect = [100.0, 700.0, 300.0, 740.0]
+    full = render_page_with_box(rotated, 1, rect, width_px=600)
+    band = render_page_with_box(rotated, 1, rect, width_px=600, zoom_to_box=True)
+    assert fitz.Pixmap(band).height < fitz.Pixmap(full).height
+    assert _red_pixels(band) > 100
