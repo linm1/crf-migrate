@@ -95,7 +95,7 @@ body:has(#ui-theme-dark) {
 .stApp h2 { font: var(--title) !important; }
 .stApp a { color: var(--taste-ink); text-decoration: underline; }
 .stApp :is(.material-symbols-rounded,[data-testid="stIconMaterial"]) { font-family: "Material Symbols Rounded" !important; }
-.stApp :is(button, a, input, textarea, [role="switch"], [role="slider"], summary):focus-visible {
+:is(.stApp,[data-baseweb="popover"]) :is(button, a, input, textarea, [role="switch"], [role="slider"], summary):focus-visible {
   outline: 2px solid var(--taste-ink) !important; outline-offset: 2px;
 }
 
@@ -111,14 +111,14 @@ body:has(#ui-theme-dark) {
 :is(.stApp,[data-baseweb="popover"]) button :is([data-testid="stMarkdownContainer"],p) {
   font: inherit; color: inherit; min-width: 0; white-space: inherit; overflow-wrap: anywhere;
 }
-.stApp :is(.stButton,.stDownloadButton,[data-testid="stPopover"]) button:hover:not(:disabled),
+:is(.stApp,[data-baseweb="popover"]) :is(.stButton,.stDownloadButton,[data-testid="stPopover"]) button:hover:not(:disabled),
 .stApp [data-testid="stFileUploaderDropzone"] button:hover { background: var(--taste-tile); color: var(--taste-ink); }
 .stApp :is(.stButton,.stDownloadButton,.stFormSubmitButton) button[kind^="primary"],
 [data-baseweb="popover"] .stButton button[kind="primary"] {
   color: #1c1c1c; background: var(--taste-accent); border-color: var(--taste-line-strong);
 }
-.stApp .stButton button[kind="primary"]:hover:not(:disabled) { background: #1c1c1c; color: var(--taste-accent); }
-.stApp :is(.stButton,.stDownloadButton) button:disabled {
+:is(.stApp,[data-baseweb="popover"]) .stButton button[kind="primary"]:hover:not(:disabled) { background: #1c1c1c; color: var(--taste-accent); }
+:is(.stApp,[data-baseweb="popover"]) :is(.stButton,.stDownloadButton) button:disabled {
   opacity: 1; color: var(--taste-ink-soft); background: var(--taste-tile); border-color: var(--taste-line); cursor: not-allowed;
 }
 .stApp :is([data-testid="stFileUploaderDropzone"], [data-testid="stDataFrame"], [data-testid="stExpander"] details) {
@@ -241,8 +241,8 @@ body:has(#ui-theme-dark) {
 .stApp [data-testid="stSidebar"] hr { margin: var(--sm) 0; border-color: transparent; }
 .stApp [data-testid="stHeader"] :is(button,svg) { color: var(--taste-ink) !important; }
 .stApp [data-testid="stSidebar"] :is(.stButton, .stButton button) { width: 100%; }
-.stApp .stButton button, .stApp .stDownloadButton button { gap: var(--sm); }
-.stApp :is(.stButton,.stDownloadButton) button > div { flex: 0 1 auto; width: auto; min-width: 0; }
+:is(.stApp,[data-baseweb="popover"]) :is(.stButton,.stDownloadButton) button { gap: var(--sm); }
+:is(.stApp,[data-baseweb="popover"]) :is(.stButton,.stDownloadButton) button > div { flex: 0 1 auto; width: auto; min-width: 0; }
 .stApp .st-key-domain_codes .stButton button { gap: var(--xs); }
 .stApp [data-testid="stSidebar"] .stButton button > div { justify-content: flex-start; }
 .stApp [data-testid="stSidebar"] .stButton button[disabled] { border-color: transparent; }
