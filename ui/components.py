@@ -1,4 +1,5 @@
 """Shared UI widgets and utility functions for CRF-Migrate."""
+from html import escape
 from pathlib import Path
 
 import fitz  # PyMuPDF
@@ -183,47 +184,11 @@ def render_page_navigator_windowed(total_pages: int, key: str) -> int:
     def _go_page(p: int):
         st.session_state[page_key] = p
 
-    _FW = str.maketrans("0123456789", "０１２３４５６７８９")
-
-    def _fw(n: int) -> str:
-        """Convert integer to full-width digit string."""
-        return str(n).translate(_FW)
-
     st.markdown(
         f"""<style>
-        /* Tight flex row, right-aligned */
-        .st-key-{key}_pgwrap [data-testid="stHorizontalBlock"] {{
-            justify-content: flex-end !important;
-            gap: 4px !important;
-            flex-wrap: nowrap !important;
-            align-items: center !important;
-        }}
-        /* All buttons: fixed height, no extra margin */
-        .st-key-{key}_pgwrap button {{
-            height: 32px !important;
-            min-height: 32px !important;
-            padding: 0 4px !important;
-            font-size: 13px !important;
-            font-weight: 400 !important;
-            margin: 0 !important;
-            line-height: 32px !important;
-        }}
-        /* Page number buttons only (not < and >): fixed width for 3 full-width chars */
-        .st-key-{key}_pgwrap [data-testid="stButton"]:not(:first-child):not(:last-child) button {{
-            width: 52px !important;
-            min-width: 52px !important;
-            max-width: 52px !important;
-            text-align: center !important;
-            justify-content: center !important;
-            display: flex !important;
-            align-items: center !important;
-            letter-spacing: 0 !important;
-        }}
-        /* Active page button: dark fill. .stApp/.stButton outrank the theme's pill rule */
         .stApp .st-key-{key}_pg{current} .stButton button {{
-            background: var(--taste-ink) !important;
-            color: var(--taste-ground) !important;
-            font-weight: 400 !important;
+            background: var(--taste-ink);
+            color: var(--taste-ground);
         }}
         </style>""",
         unsafe_allow_html=True,
@@ -231,12 +196,12 @@ def render_page_navigator_windowed(total_pages: int, key: str) -> int:
 
     with st.container(key=f"{key}_pgwrap"):
         with st.container(horizontal=True):
-            st.button("<", key=f"{key}_pgprev",
+            st.button("Previous pages", key=f"{key}_pgprev",
                       on_click=_go_prev_window, disabled=(win_start == 1))
             for p in range(win_start, win_end + 1):
-                st.button(_fw(p), key=f"{key}_pg{p}",
+                st.button(str(p), key=f"{key}_pg{p}",
                           on_click=_go_page, args=[p])
-            st.button(">", key=f"{key}_pgnext",
+            st.button("Next pages", key=f"{key}_pgnext",
                       on_click=_go_next_window, disabled=win_end >= total_pages)
 
     return int(st.session_state[page_key])
@@ -245,22 +210,6 @@ def render_page_navigator_windowed(total_pages: int, key: str) -> int:
 # ---------------------------------------------------------------------------
 # Annotation card
 # ---------------------------------------------------------------------------
-
-_ANNOT_LABEL_COLORS = {
-    "sdtm_mapping":  "blue",
-    "domain_label":  "orange",
-    "not_submitted": "green",
-    "note":          "gray",
-    "_exclude":      "red",
-}
-
-_ANNOT_BG_COLORS = {
-    "sdtm_mapping":  "#EAF0FF",
-    "domain_label":  "#F9FBE7",
-    "not_submitted": "#E8F5E9",
-    "note":          "#f8f8f7",
-    "_exclude":      "#FFEBE9",
-}
 
 _ANNOT_CATEGORIES = ["sdtm_mapping", "domain_label", "not_submitted", "note", "_exclude"]
 
@@ -272,22 +221,8 @@ def render_annotation_card(
     on_save,    # callable(updated: AnnotationRecord) -> None
     on_delete,  # callable() -> None
 ) -> None:
-    """Render annotation card matching profile-editor classification rule style.
-
-    Expander label: **form_name** (colored by category) — *content preview* (gray italic)
-    Background tint driven by category. Per-item Save + Delete in footer.
-    """
-    color = _ANNOT_LABEL_COLORS.get(annot.category, "gray")
-    bg = _ANNOT_BG_COLORS.get(annot.category, "#f8f8f7")
-    form_badge = f"**{annot.form_name}**" if annot.form_name else f"**{annot.domain}**"
-    pattern_suffix = annot.content[:50] if annot.content else annot.anchor_text[:50]
-    label = f":{color}[{form_badge}] :gray[*{pattern_suffix}*]"
-
-    st.markdown(
-        f"<style>.st-key-annot_exp_{key_prefix}_{index} details"
-        f"{{background:{bg} !important}}</style>",
-        unsafe_allow_html=True,
-    )
+    """Use the same label layout as the annotation review panel."""
+    label = f"**{annot.form_name or annot.domain}** · {annot.content or annot.anchor_text}"
     with st.container(key=f"annot_exp_{key_prefix}_{index}"):
         with st.expander(label, expanded=False):
             col1, col2 = st.columns(2)
@@ -343,22 +278,6 @@ def render_annotation_card(
 
 _FIELD_TYPES = ["text_field", "checkbox", "date_field", "table_row", "section_header"]
 
-_FIELD_TYPE_COLORS = {
-    "text_field":     "blue",
-    "checkbox":       "green",
-    "date_field":     "orange",
-    "table_row":      "violet",
-    "section_header": "gray",
-}
-
-_FIELD_TYPE_BG_COLORS = {
-    "text_field":     "#EAF0FF",
-    "checkbox":       "#E8F5E9",
-    "date_field":     "#F9FBE7",
-    "table_row":      "#f8f8f7",
-    "section_header": "#f8f8f7",
-}
-
 
 def render_field_card(
     field: FieldRecord,
@@ -367,22 +286,9 @@ def render_field_card(
     on_save,    # callable(updated: FieldRecord) -> None
     on_delete,  # callable() -> None
 ) -> None:
-    """Render field card matching profile-editor classification rule style.
-
-    Expander label: **form_name** (colored by field_type) — *label* (gray italic)
-    Background tint driven by field_type. Per-item Save + Delete in footer.
-    """
-    color = _FIELD_TYPE_COLORS.get(field.field_type, "gray")
-    bg = _FIELD_TYPE_BG_COLORS.get(field.field_type, "#f8f8f7")
-    form_badge = f"**{field.form_name}**" if field.form_name else f"**{field.label[:30]}**"
-    label_suffix = field.label[:50] if field.form_name else field.field_type
-    expander_label = f":{color}[{form_badge}] :gray[*{label_suffix}*]"
-
-    st.markdown(
-        f"<style>.st-key-field_exp_{key_prefix}_{index} details"
-        f"{{background:{bg} !important}}</style>",
-        unsafe_allow_html=True,
-    )
+    """Use the same label layout as the field review panel."""
+    suffix = field.label if field.form_name else field.field_type
+    expander_label = f"**{field.form_name or field.label}** · {suffix}"
     with st.container(key=f"field_exp_{key_prefix}_{index}"):
         with st.expander(expander_label, expanded=False):
             col1, col2 = st.columns(2)
@@ -426,73 +332,26 @@ def render_field_card(
 # Annotation row (compact, design-spec style)
 # ---------------------------------------------------------------------------
 
-# Domain badge chip colors  [bg, border, text]
-_DOMAIN_BADGE_COLORS: dict[str, tuple[str, str, str]] = {}
-
-_CATEGORY_CHIP: dict[str, tuple[str, str, str]] = {
-    "sdtm_mapping":  ("#EAF0FF", "#7597EE", "#383838"),
-    "domain_label":  ("#F9FBE7", "#B3C419", "#383838"),
-    "not_submitted": ("#E8F5E9", "#38C1B0", "#383838"),
-    "note":          ("#ECEFF1", "#84A6BC", "#383838"),
-    "_exclude":      ("#FFEBE9", "#F38E84", "#383838"),
-}
-
-
 def render_annotation_row(
     annot: AnnotationRecord,
     index: int,
     key_prefix: str,
     on_delete,  # callable() -> None
 ) -> None:
-    """Render a compact 64px annotation row matching the Penpot design spec.
-
-    Layout: [domain badge chip] | [title + subtitle] | [✕ button]
-    """
-    chip_bg, chip_border, chip_text = _CATEGORY_CHIP.get(
-        annot.category, ("#ECEFF1", "#84A6BC", "#383838")
-    )
-    domain_label = (annot.domain or annot.category or "—")[:6].upper()
-    title = annot.form_name or annot.content[:40] if annot.content else "—"
-    subtitle_parts = [
-        "FreeText",
-        f"Page {annot.page}",
-    ]
+    """Compact annotation row with room for the full label."""
+    domain = (annot.domain or annot.category or "—").upper()
+    title = annot.form_name or annot.content or "—"
+    subtitle = f"FreeText · Page {annot.page}"
     if annot.anchor_text:
-        subtitle_parts.append(f"anchor: {annot.anchor_text[:30]}")
-    subtitle = " · ".join(subtitle_parts)
-
-    row_html = f"""
-    <div style="
-        display:flex; align-items:center; gap:12px;
-        background:var(--taste-raised);
-        border:1px solid var(--taste-line-strong);
-        padding:0 16px;
-        height:64px;
-        margin-bottom:8px;
-        border-radius:8px;
-    ">
-        <div style="
-            min-width:36px; height:22px;
-            background:{chip_bg}; border:2px solid {chip_border};
-            display:flex; align-items:center; justify-content:center;
-            font-family:'Aeonik Mono', ui-monospace, monospace; font-size:11px; font-weight:700;
-            color:{chip_text};
-        ">{domain_label}</div>
-        <div style="flex:1; overflow:hidden;">
-            <div style="font-size:13px;font-weight:600;
-                        color:var(--taste-ink);white-space:nowrap;overflow:hidden;
-                        text-overflow:ellipsis;">{title}</div>
-            <div style="font-size:11px;color:var(--taste-ink-soft);
-                        white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-                        margin-top:2px;">{subtitle}</div>
-        </div>
-    </div>
-    """
+        subtitle += f" · anchor: {annot.anchor_text}"
+    row_html = (
+        f'<span class="ui-badge">{escape(domain)}</span> {escape(title)}'
+        f'<div class="ui-label">{escape(subtitle)}</div>'
+    )
     col_row, col_btn = st.columns([10, 1], gap="small")
     with col_row:
         st.markdown(row_html, unsafe_allow_html=True)
     with col_btn:
-        st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
         if st.button("✕", key=f"{key_prefix}_{index}_del", help="Delete annotation"):
             on_delete()
 
@@ -505,8 +364,8 @@ def render_confidence_badge(confidence: float) -> None:
     """Render a monochrome progress-bar confidence widget (number above filled bar)."""
     fill_width = int(confidence * 64)
     st.markdown(
-        f'<span style="display:inline-flex;flex-direction:column;align-items:center;gap:3px;vertical-align:middle">'
-        f'<span style="font-size:11px;font-weight:700;color:var(--taste-ink)">{confidence:.0%}</span>'
+        f'<span style="display:inline-flex;flex-direction:column;align-items:center;gap:var(--xs);vertical-align:middle">'
+        f'<span style="font:var(--caption);color:var(--taste-ink)">{confidence:.0%}</span>'
         f'<span style="display:inline-block;width:64px;height:6px;background:var(--taste-line-strong)">'
         f'<span style="display:block;width:{fill_width}px;height:6px;background:var(--taste-ink)"></span>'
         f'</span>'
@@ -516,18 +375,26 @@ def render_confidence_badge(confidence: float) -> None:
 
 
 def render_match_type_badge(match_type: str) -> None:
-    """Render a colored match type badge."""
-    colors = {
-        "exact": ("#383838", "#EAF0FF"),
-        "fuzzy": ("#383838", "#F7F1FF"),
-        "position_only": ("#383838", "#F9FBE7"),
-        "manual": ("#383838", "#EAF0FF"),
-        "unmatched": ("#383838", "#FFEBE9"),
-    }
-    color, bg = colors.get(match_type, ("#383838", "#ECEFF1"))
+    """Use the same labels as the summary above the table."""
+    st.markdown(f'<span class="ui-badge">{escape(match_type)}</span>', unsafe_allow_html=True)
+
+
+def render_breakdown(title: str, labels: list[str], counts: dict[str, int]) -> None:
+    """Keep a breakdown's heading, labels and counts together when cards stack."""
+    st.subheader(title)
+    rows = "".join(
+        f'<div class="ui-count"><span class="ui-badge">{escape(label)}</span>'
+        f'<strong>{counts.get(label, 0)}</strong></div>'
+        for label in labels
+    )
+    st.markdown(rows, unsafe_allow_html=True)
+
+
+def render_totals(title: str, first: str, value: int | str, second: str, total: int) -> None:
+    st.subheader(title)
     st.markdown(
-        f'<span style="background:{bg};color:{color};padding:2px 8px;'
-        f'border-radius:2px;font-size:12px;display:block;text-align:center">{match_type}</span>',
+        f'<div class="ui-label">{first}</div><div class="ui-value">{value}</div>'
+        f'<div class="ui-label">{second}</div><div class="ui-value">{total}</div>',
         unsafe_allow_html=True,
     )
 

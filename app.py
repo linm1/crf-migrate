@@ -11,12 +11,9 @@ from src.rule_engine import RuleEngine
 from src.session import Session
 from ui.phase1_review import render_phase1
 from ui.phase2_review import render_phase2
-from ui.phase3_review import render_phase3, _inject_page_css as _inject_phase3_css
-from ui.phase4_review import _inject_page_css as _inject_phase4_css
-from ui.profile_editor import _inject_page_css as _inject_pe_css
+from ui.phase3_review import render_phase3
 from ui.phase4_review import render_phase4
 from ui.profile_editor import render_profile_editor
-from ui.style_helpers import build_centered_icon_button_css
 from ui.theme import inject_theme, render_theme_toggle
 
 # ---------------------------------------------------------------------------
@@ -37,13 +34,6 @@ CLEARABLE_STATE_KEYS = [
     "arrows", "arrow_matches",
 ]
 
-_WORKSPACE_ICON_BUTTON_CSS = build_centered_icon_button_css(
-    key_prefixes=["ws_rename_btn_", "ws_del_btn_"],
-    size_px=24,
-    font_size_px=12,
-    gap_px=6,
-)
-
 # ---------------------------------------------------------------------------
 # Page config
 # ---------------------------------------------------------------------------
@@ -52,130 +42,14 @@ st.set_page_config(
     page_title="CRF-Migrate",
     page_icon="assets/icon.png",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
 
 # ---------------------------------------------------------------------------
 # Design system CSS injection
 # ---------------------------------------------------------------------------
 
-st.markdown(
-    """
-    <style>
-    /* Visual styling lives in ui/theme.py; only layout selectors stay here. */
-    section[data-testid="stSidebar"] {
-        min-width: 260px !important;
-        max-width: 260px !important;
-        width: 260px !important;
-    }
-    /* Always show scrollbar so content width stays constant across phases */
-    section[data-testid="stMain"] {
-        overflow-y: scroll !important;
-    }
-    /* Sidebar nav: bold text */
-    section[data-testid="stSidebar"] .stButton > button p {
-        font-weight: 700 !important;
-    }
-
-    /* Session row icon buttons (✎ ✕) — Phase 3 style centered icon treatment */
-    """
-    + _WORKSPACE_ICON_BUTTON_CSS
-    + """
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-st.markdown(
-    """
-    <style>
-    /* === Topbar CSV buttons — layout only (look comes from ui/theme.py) === */
-    /* Scoped to widget key wrappers; does NOT affect the card file uploader in column 1 */
-    .st-key-p1_export_btn button,
-    .st-key-p2_export_btn button,
-    .st-key-p3_export_btn button,
-    .st-key-pe_dup button,
-    .st-key-pe_imp_toggle button,
-    .st-key-pe_save_top button {
-        width: 100% !important;
-        height: 38px !important;
-    }
-
-    /* Import CSV: collapse dropzone, style Browse button identically */
-    .stApp .st-key-p1_csv_upload [data-testid="stFileUploaderDropzone"],
-    .stApp .st-key-p2_csv_upload [data-testid="stFileUploaderDropzone"],
-    .stApp .st-key-p3_csv_upload [data-testid="stFileUploaderDropzone"] {
-        border: none !important;
-        padding: 0 !important;
-        background: transparent !important;
-        box-shadow: none !important;
-        min-height: unset !important;
-        display: flex !important;
-        align-items: center !important;
-    }
-    .st-key-p1_csv_upload [data-testid="stFileUploaderDropzoneInstructions"],
-    .st-key-p2_csv_upload [data-testid="stFileUploaderDropzoneInstructions"],
-    .st-key-p3_csv_upload [data-testid="stFileUploaderDropzoneInstructions"] {
-        display: none !important;
-    }
-    /* Width: force dropzone, span wrapper, and button to fill column */
-    .st-key-p1_csv_upload [data-testid="stFileUploader"],
-    .st-key-p2_csv_upload [data-testid="stFileUploader"],
-    .st-key-p3_csv_upload [data-testid="stFileUploader"],
-    .st-key-p1_csv_upload [data-testid="stFileUploaderDropzone"],
-    .st-key-p2_csv_upload [data-testid="stFileUploaderDropzone"],
-    .st-key-p3_csv_upload [data-testid="stFileUploaderDropzone"],
-    .st-key-p1_csv_upload [data-testid="stFileUploaderDropzone"] > span,
-    .st-key-p2_csv_upload [data-testid="stFileUploaderDropzone"] > span,
-    .st-key-p3_csv_upload [data-testid="stFileUploaderDropzone"] > span {
-        width: 100% !important;
-    }
-    .stApp .st-key-p1_csv_upload [data-testid="stFileUploaderDropzone"] button,
-    .stApp .st-key-p2_csv_upload [data-testid="stFileUploaderDropzone"] button,
-    .stApp .st-key-p3_csv_upload [data-testid="stFileUploaderDropzone"] button {
-        width: 100% !important;
-        padding: 0.25rem 0.75rem !important;
-        height: 38px !important;
-        /* font-size: 0 below hides the bare "Browse files" text node */
-        font-size: 0 !important;
-        color: transparent !important;
-    }
-    .st-key-p1_csv_upload [data-testid="stFileUploaderDropzone"] button:hover,
-    .st-key-p2_csv_upload [data-testid="stFileUploaderDropzone"] button:hover,
-    .st-key-p3_csv_upload [data-testid="stFileUploaderDropzone"] button:hover {
-        background: var(--taste-hov) !important;
-    }
-    /* Inject "Import CSV" via ::after — button text is a bare text node,
-       confirmed via DevTools: <button>Browse files</button> (no child elements).
-       span::after doesn't work; button::after does. */
-    .st-key-p1_csv_upload [data-testid="stFileUploaderDropzone"] button::after,
-    .st-key-p2_csv_upload [data-testid="stFileUploaderDropzone"] button::after,
-    .st-key-p3_csv_upload [data-testid="stFileUploaderDropzone"] button::after {
-        content: "Import CSV" !important;
-        font-size: 14px !important;
-        color: var(--taste-ink) !important;
-    }
-    /* Hide filename badge after upload — keep topbar clean */
-    .st-key-p1_csv_upload [data-testid="stFileUploaderFile"],
-    .st-key-p2_csv_upload [data-testid="stFileUploaderFile"],
-    .st-key-p3_csv_upload [data-testid="stFileUploaderFile"] {
-        display: none !important;
-    }
-    /* Hide label (label_visibility="collapsed" in Python) */
-    .st-key-p1_csv_upload label,
-    .st-key-p2_csv_upload label,
-    .st-key-p3_csv_upload label {
-        display: none !important;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-_inject_phase3_css()
-_inject_phase4_css()
-_inject_pe_css()
-inject_theme()  # last: overrides every legacy rule above with the design tokens
+inject_theme()
 
 # ---------------------------------------------------------------------------
 # Session state initialization
@@ -282,7 +156,7 @@ def _render_sidebar() -> None:
         st.markdown(
             f"""<div class="ui-brand">
             <img src="data:image/png;base64,{_icon_b64}" alt="" />
-            <span>CRF-MIGRATE</span><span class="dot" aria-hidden="true"></span>
+            <span>CRF-MIGRATE</span>
             </div>""",
             unsafe_allow_html=True,
         )
@@ -437,10 +311,10 @@ def _render_sidebar() -> None:
                                 _load_session_into_state(Session.open(SESSION_BASE / ws))
                                 st.session_state.setdefault("current_page", "Profile Editor")
                             st.rerun()
-                        if c2.button("✎", key=f"ws_rename_btn_{ws}", use_container_width=True):
+                        if c2.button("Rename session", key=f"ws_rename_btn_{ws}", use_container_width=True):
                             st.session_state[rename_key] = True
                             st.rerun()
-                        if c3.button("✕", key=f"ws_del_btn_{ws}", use_container_width=True):
+                        if c3.button("Delete session", key=f"ws_del_btn_{ws}", use_container_width=True):
                             st.session_state[del_key] = True
                             st.rerun()
 
