@@ -80,7 +80,7 @@ body:has(#ui-theme-dark) {
 /* Style-only markdown elements must not participate in the flex gap. */
 .stElementContainer:has([data-testid="stMarkdownContainer"] > style:only-child),
 .stElementContainer:has([id^="ui-theme-"]) { display: none; }
-.stApp hr { margin: var(--sm) 0; border-color: var(--taste-line); }
+:is(.stApp,[data-baseweb="popover"]) hr { margin: var(--sm) 0; border-color: var(--taste-line); }
 .stApp :is(p, li, label, [data-testid="stMarkdownContainer"]) {
   color: var(--taste-ink); font: var(--body); overflow-wrap: anywhere;
 }
