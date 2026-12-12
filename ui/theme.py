@@ -76,31 +76,31 @@ body:has(#ui-theme-dark) {
 @media (min-width: 768px) {
   .stApp .block-container { padding: 64px var(--lg) var(--xl); }
 }
-.stApp :is(.stVerticalBlock, .stHorizontalBlock) { gap: var(--sm); }
+:is(.stApp,[data-testid="stDialog"]) :is(.stVerticalBlock, .stHorizontalBlock) { gap: var(--sm); }
 /* Style-only markdown elements must not participate in the flex gap. */
 .stElementContainer:has([data-testid="stMarkdownContainer"] > style:only-child),
 .stElementContainer:has([id^="ui-theme-"]) { display: none; }
-:is(.stApp,[data-baseweb="popover"]) hr { margin: var(--sm) 0; border-color: var(--taste-line); }
-.stApp :is(p, li, label, [data-testid="stMarkdownContainer"]) {
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) hr { margin: var(--sm) 0; border-color: var(--taste-line); }
+:is(.stApp,[data-testid="stDialog"]) :is(p, li, label, [data-testid="stMarkdownContainer"]) {
   color: var(--taste-ink); font: var(--body); overflow-wrap: anywhere;
 }
-.stApp :is([data-testid="stCaptionContainer"] p, small, .pe-help-text, .pe-sidebar-label, [data-testid="stWidgetLabel"] p),
+:is(.stApp,[data-testid="stDialog"]) :is([data-testid="stCaptionContainer"] p, small, .pe-help-text, .pe-sidebar-label, [data-testid="stWidgetLabel"] p),
 .ui-label {
   font: var(--caption) !important; color: var(--taste-ink-soft) !important;
 }
-.stApp :is(.pe-sidebar-label, [data-testid="stWidgetLabel"] p), .ui-label { text-transform: uppercase; }
-.stApp :is(h1,h2,h3), .stApp .pe-section-title {
+:is(.stApp,[data-testid="stDialog"]) :is(.pe-sidebar-label, [data-testid="stWidgetLabel"] p), .ui-label { text-transform: uppercase; }
+:is(.stApp,[data-testid="stDialog"]) :is(h1,h2,h3), .stApp .pe-section-title {
   font: var(--section) !important; color: var(--taste-ink); padding: 0; margin: 0; overflow-wrap: anywhere;
 }
 .stApp h2 { font: var(--title) !important; }
 .stApp a { color: var(--taste-ink); text-decoration: underline; }
-.stApp :is(.material-symbols-rounded,[data-testid="stIconMaterial"]) { font-family: "Material Symbols Rounded" !important; }
-:is(.stApp,[data-baseweb="popover"]) :is(button, a, input, textarea, [role="switch"], [role="slider"], summary):focus-visible {
+:is(.stApp,[data-testid="stDialog"]) :is(.material-symbols-rounded,[data-testid="stIconMaterial"]) { font-family: "Material Symbols Rounded" !important; }
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) :is(button, a, input, textarea, [role="switch"], [role="slider"], summary):focus-visible {
   outline: 2px solid var(--taste-ink) !important; outline-offset: 2px;
 }
 
 /* Controls can grow vertically, including the markdown and tooltip wrappers. */
-:is(.stApp, [data-baseweb="popover"]) :is(.stButton, .stDownloadButton, .stFormSubmitButton,
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) :is(.stButton, .stDownloadButton, .stFormSubmitButton,
     [data-testid="stFileUploaderDropzone"], [data-testid="stPopover"]) button,
 .stApp button[role="tab"] {
   min-height: 40px; height: auto; min-width: 0; max-width: 100%;
@@ -108,39 +108,39 @@ body:has(#ui-theme-dark) {
   padding: var(--xs) var(--md); background: var(--taste-raised); color: var(--taste-ink);
   font: var(--body); white-space: normal; overflow-wrap: anywhere;
 }
-:is(.stApp,[data-baseweb="popover"]) button :is([data-testid="stMarkdownContainer"],p) {
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) button :is([data-testid="stMarkdownContainer"],p) {
   font: inherit; color: inherit; min-width: 0; white-space: inherit; overflow-wrap: anywhere;
 }
-:is(.stApp,[data-baseweb="popover"]) :is(.stButton,.stDownloadButton,[data-testid="stPopover"]) button:hover:not(:disabled),
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) :is(.stButton,.stDownloadButton,[data-testid="stPopover"]) button:hover:not(:disabled),
 .stApp [data-testid="stFileUploaderDropzone"] button:hover { background: var(--taste-tile); color: var(--taste-ink); }
-.stApp :is(.stButton,.stDownloadButton,.stFormSubmitButton) button[kind^="primary"],
+:is(.stApp,[data-testid="stDialog"]) :is(.stButton,.stDownloadButton,.stFormSubmitButton) button[kind^="primary"],
 [data-baseweb="popover"] .stButton button[kind="primary"] {
   color: #1c1c1c; background: var(--taste-accent); border-color: var(--taste-line-strong);
 }
-:is(.stApp,[data-baseweb="popover"]) .stButton button[kind="primary"]:hover:not(:disabled) { background: #1c1c1c; color: var(--taste-accent); }
-:is(.stApp,[data-baseweb="popover"]) :is(.stButton,.stDownloadButton) button:disabled {
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) .stButton button[kind="primary"]:hover:not(:disabled) { background: #1c1c1c; color: var(--taste-accent); }
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) :is(.stButton,.stDownloadButton) button:disabled {
   opacity: 1; color: var(--taste-ink-soft); background: var(--taste-tile); border-color: var(--taste-line); cursor: not-allowed;
 }
-.stApp :is([data-testid="stFileUploaderDropzone"], [data-testid="stDataFrame"], [data-testid="stExpander"] details) {
+:is(.stApp,[data-testid="stDialog"]) :is([data-testid="stFileUploaderDropzone"], [data-testid="stDataFrame"], [data-testid="stExpander"] details) {
   border: 1px solid var(--taste-line); border-radius: var(--taste-radius);
   background: var(--taste-raised); color: var(--taste-ink);
 }
-.stApp [data-testid="stExpander"] summary { padding: var(--sm) var(--md); }
-.stApp [data-testid="stExpander"] summary p { white-space: normal; }
-.stApp [data-testid="stExpander"] summary em { color: var(--taste-ink-soft); }
-.stApp [data-testid="stExpanderDetails"] { padding: var(--sm) var(--md) var(--md) !important; }
+:is(.stApp,[data-testid="stDialog"]) [data-testid="stExpander"] summary { padding: var(--sm) var(--md); }
+:is(.stApp,[data-testid="stDialog"]) [data-testid="stExpander"] summary p { white-space: normal; }
+:is(.stApp,[data-testid="stDialog"]) [data-testid="stExpander"] summary em { color: var(--taste-ink-soft); }
+:is(.stApp,[data-testid="stDialog"]) [data-testid="stExpanderDetails"] { padding: var(--sm) var(--md) var(--md) !important; }
 .stApp [data-testid="stFileUploader"] :is(span, small, div) { color: inherit; overflow-wrap: anywhere; }
 
 /* Native inputs have a second, opaque inner wrapper in Streamlit 1.52. */
-:is(.stApp,[data-baseweb="popover"]) :is([data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] > div) {
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) :is([data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] > div) {
   background: var(--taste-raised); border: 1px solid var(--taste-line-strong);
   border-radius: var(--taste-radius); color: var(--taste-ink);
 }
-:is(.stApp,[data-baseweb="popover"]) :is([data-baseweb="input"], [data-baseweb="textarea"]) :is(input,textarea,div,button),
-.stApp [data-baseweb="select"] :is(input,div,svg) {
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) :is([data-baseweb="input"], [data-baseweb="textarea"]) :is(input,textarea,div,button),
+:is(.stApp,[data-testid="stDialog"]) [data-baseweb="select"] :is(input,div,svg) {
   background: transparent; color: var(--taste-ink); -webkit-text-fill-color: currentColor; font: var(--body);
 }
-:is(.stApp,[data-baseweb="popover"]) :is(input,textarea)::placeholder { color: var(--taste-ink-soft); opacity: 1; }
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) :is(input,textarea)::placeholder { color: var(--taste-ink-soft); opacity: 1; }
 .stApp [data-baseweb="tag"] {
   color: var(--taste-ink) !important; background: var(--taste-tile) !important;
   max-width: 100%; min-width: 0; height: auto; padding: var(--xs) var(--sm); border-radius: var(--taste-radius);
@@ -151,10 +151,10 @@ body:has(#ui-theme-dark) {
   background: var(--taste-raised) !important; color: var(--taste-ink); font: var(--body);
 }
 [data-baseweb="popover"] li:hover, [data-baseweb="popover"] li[aria-selected=true] { background: var(--taste-tile) !important; }
-:is(.stApp,[data-baseweb="popover"]) [data-testid="stAlert"] [role="alert"] {
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) [data-testid="stAlert"] [role="alert"] {
   background: var(--taste-tile); color: var(--taste-ink); border-radius: var(--taste-radius);
 }
-:is(.stApp,[data-baseweb="popover"]) [role="alert"]:has([data-testid="stAlertContentError"]) { border: 1px solid var(--taste-alert); }
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) [role="alert"]:has([data-testid="stAlertContentError"]) { border: 1px solid var(--taste-alert); }
 
 /* A fluid title column and aligned actions. */
 .st-key-page_toolbar { margin-bottom: var(--sm); }
@@ -232,17 +232,17 @@ body:has(#ui-theme-dark) {
 .pe-swatch { display: inline-block; width: 24px; height: 24px; border: 1px solid var(--taste-ink); vertical-align: middle; margin-left: var(--sm); }
 .stApp [data-testid="stSlider"] :is([data-testid="stTickBarMin"],[data-testid="stTickBarMax"]) { display: none; }
 .stApp [data-testid="stSlider"] [role="slider"] { background: var(--taste-ink); }
-@media (prefers-reduced-motion: reduce) { .stApp * { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { :is(.stApp,[data-testid="stDialog"]) * { transition: none !important; animation: none !important; } }
 
 /* Streamlit compensates for a final paragraph margin even on custom markup. */
-.stApp :is(.stMarkdown,[data-testid="stHeading"]) [data-testid="stMarkdownContainer"],
-.stApp .stMarkdown [data-testid="stMarkdownContainer"] > :last-child { margin-bottom: 0; }
+:is(.stApp,[data-testid="stDialog"]) :is(.stMarkdown,[data-testid="stHeading"]) [data-testid="stMarkdownContainer"],
+:is(.stApp,[data-testid="stDialog"]) .stMarkdown [data-testid="stMarkdownContainer"] > :last-child { margin-bottom: 0; }
 .stApp [data-testid="stSidebarContent"] { padding: 0; }
 .stApp [data-testid="stSidebar"] hr { margin: var(--sm) 0; border-color: transparent; }
 .stApp [data-testid="stHeader"] :is(button,svg) { color: var(--taste-ink) !important; }
 .stApp [data-testid="stSidebar"] :is(.stButton, .stButton button) { width: 100%; }
-:is(.stApp,[data-baseweb="popover"]) :is(.stButton,.stDownloadButton) button { gap: var(--sm); }
-:is(.stApp,[data-baseweb="popover"]) :is(.stButton,.stDownloadButton) button > div { flex: 0 1 auto; width: auto; min-width: 0; }
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) :is(.stButton,.stDownloadButton) button { gap: var(--sm); }
+:is(.stApp,[data-baseweb="popover"],[data-testid="stDialog"]) :is(.stButton,.stDownloadButton) button > div { flex: 0 1 auto; width: auto; min-width: 0; }
 .stApp .st-key-domain_codes .stButton button { gap: var(--xs); }
 .stApp [data-testid="stSidebar"] .stButton button > div { justify-content: flex-start; }
 .stApp [data-testid="stSidebar"] .stButton button[disabled] { border-color: transparent; }
@@ -252,8 +252,8 @@ body:has(#ui-theme-dark) {
   .stApp .st-key-page_toolbar h2 { font-size: 32px !important; line-height: 40px !important; }
 }
 
-.stApp [data-testid="stExpander"] details[open] summary,
-.stApp [data-testid="stExpander"] details summary:hover {
+:is(.stApp,[data-testid="stDialog"]) [data-testid="stExpander"] details[open] summary,
+:is(.stApp,[data-testid="stDialog"]) [data-testid="stExpander"] details summary:hover {
   background: var(--taste-tile) !important; color: var(--taste-ink) !important;
 }
 .stApp [data-testid="stSliderThumbValue"] { color: var(--taste-ink) !important; }
@@ -314,7 +314,7 @@ body:has(#ui-theme-dark) {
 }
 .stApp :is(.st-key-p1_upload_card,.st-key-p2_upload_card,.st-key-p3_action_card,
     .st-key-p1_counts_card,.st-key-p2_counts_card,.st-key-p3_rate_card,
-    .st-key-p1_category_card,.st-key-p2_bytype_card,.st-key-p3_bytype_card,.st-key-p3_annotation_detail) {
+    .st-key-p1_category_card,.st-key-p2_bytype_card,.st-key-p3_bytype_card) {
   background: var(--taste-raised); color: var(--taste-ink); border: 1px solid var(--taste-line);
   padding: var(--md); border-radius: var(--taste-radius); height: 100%;
 }
@@ -344,7 +344,7 @@ body:has(#ui-theme-dark) {
 .stApp [class*="_pgwrap"] .stHorizontalBlock { gap: var(--xs); flex-wrap: wrap; }
 .stApp [class*="_pgwrap"] .stButton button { padding: var(--xs) var(--sm); min-width: 40px; }
 
-/* Match records reflow on available row width, including beside the field picker. */
+/* Match records reflow on available row width, on narrow screens too. */
 .stApp [class*="st-key-row_"] {
   container-type: inline-size; padding: var(--sm); border-radius: var(--taste-radius);
   background: var(--taste-raised); border: 1px solid var(--taste-line);
@@ -372,11 +372,10 @@ body:has(#ui-theme-dark) {
     grid-template-areas: "kind source target confidence status action";
   }
 }
-.stApp .st-key-p3_drawer_header_wrap { align-items: center; justify-content: space-between; }
-.stApp :is([class*="st-key-p3_pick_"],[class*="st-key-p3_picksel_"]) .stButton button {
+:is(.stApp,[data-testid="stDialog"]) :is([class*="st-key-p3_pick_"],[class*="st-key-p3_picksel_"]) .stButton button {
   text-align: left; justify-content: flex-start; white-space: pre-line;
 }
-.stApp [class*="st-key-p3_picksel_"] .stButton button { background: var(--taste-tile); border-color: var(--taste-ink); }
+:is(.stApp,[data-testid="stDialog"]) [class*="st-key-p3_picksel_"] .stButton button { background: var(--taste-tile); border-color: var(--taste-ink); }
 .stApp [data-testid="stMetric"] {
   border: 1px solid var(--taste-line);
   padding: var(--md); background: var(--taste-raised); border-radius: var(--taste-radius); height: 100%;
@@ -408,7 +407,7 @@ body:has(#ui-theme-dark) {
   content: "Import CSV"; font: var(--body); color: var(--taste-ink);
 }
 .stApp .st-key-page_toolbar :is(.stDownloadButton,.stButton) button { padding-inline: var(--sm); }
-.stApp [data-testid="stWidgetLabel"] { height: auto; }
+:is(.stApp,[data-testid="stDialog"]) [data-testid="stWidgetLabel"] { height: auto; }
 .stApp [data-testid="stMetricLabel"] {
   min-height: var(--xl); height: auto; align-items: flex-start;
 }
@@ -426,8 +425,8 @@ body:has(#ui-theme-dark) {
 .stApp [class*="_pgwrap"] .stButton button { gap: 0; }
 
 
-.stApp [data-testid="stCaptionContainer"] { opacity: 1; }
-.stApp [data-baseweb="select"] > div { background: var(--taste-raised); }
+:is(.stApp,[data-testid="stDialog"]) [data-testid="stCaptionContainer"] { opacity: 1; }
+:is(.stApp,[data-testid="stDialog"]) [data-baseweb="select"] > div { background: var(--taste-raised); }
 .stApp [data-testid="stLayoutWrapper"]:has(> [class*="_card"]) { flex: 1; }
 .stApp .stHorizontalBlock:has([data-testid="stMetric"]) .stElementContainer { flex: 1; }
 .stApp .stHorizontalBlock:has([data-testid="stMetric"]) .stElementContainer > div { height: 100%; }
@@ -442,21 +441,10 @@ body:has(#ui-theme-dark) {
   }
   .stApp .stHorizontalBlock:has(.st-key-p3_filter_type) > .stColumn:last-child { padding-top: 28px; }
 }
-.stApp .stHorizontalBlock:has(.st-key-p3_drawer_header_wrap) > .stColumn { min-width: 0; }
-@media (max-width: 1023px) {
-  .stApp .stHorizontalBlock:has(.st-key-p3_drawer_header_wrap) { display: grid; grid-template-columns: minmax(0,1fr); }
-  .stApp .stHorizontalBlock:has(.st-key-p3_drawer_header_wrap) > .stColumn { width: 100%; }
-}
 .stApp [data-baseweb="select"] [data-baseweb="tag"] span { color: var(--taste-ink); }
 .stApp [data-testid="stFileUploaderDropzone"] [data-testid="stFileUploaderDropzoneInstructions"] { min-width: 0; }
 
 
-/* Keep the two preview images on a shared baseline, including on phones. */
-.stApp :is(.st-key-pair_preview,.st-key-pair_actions) .stHorizontalBlock {
-  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: end;
-}
-.stApp :is(.st-key-pair_preview,.st-key-pair_actions) .stColumn { width: 100%; min-width: 0; }
-.st-key-pair_preview .ui-label { min-height: var(--xl); }
 .stApp .st-key-add_domain_code .stButton button { min-width: 48px; }
 .stApp [data-testid="stCode"] code { white-space: pre-wrap !important; overflow-wrap: anywhere; }
 
@@ -470,22 +458,22 @@ body:has(#ui-theme-dark) {
 [class*="st-key-p3_repairopen_"] { --icon: var(--fa-rotate-left); }
 [class*="st-key-"][class*="_pgprev"] { --icon: var(--fa-chevron-left); }
 [class*="st-key-"][class*="_pgnext"] { --icon: var(--fa-chevron-right); }
-:is([class*="st-key-ws_del_btn_"],[class*="st-key-del_row_"],.st-key-p3_drawer_close,.st-key-domain_codes) { --icon: var(--fa-xmark); }
+:is([class*="st-key-ws_del_btn_"],[class*="st-key-del_row_"],.st-key-domain_codes) { --icon: var(--fa-xmark); }
 :is(.st-key-p4_download_btn,.st-key-p4_qc_download_btn,.st-key-yaml_download,[class*="_export_btn"]) { --icon: var(--fa-download); }
 :is(.st-key-pe_dup,.st-key-pe_imp_toggle,.st-key-pe_save_top,.st-key-add_domain_code,
     [class*="st-key-ws_rename_btn_"],[class*="st-key-ws_del_btn_"],[class*="st-key-del_row_"],
-    [class*="st-key-p3_repairopen_"],.st-key-p3_drawer_close,[class*="_pgprev"],[class*="_pgnext"],
+    [class*="st-key-p3_repairopen_"],[class*="_pgprev"],[class*="_pgnext"],
     .st-key-p4_download_btn,.st-key-p4_qc_download_btn,.st-key-yaml_download,[class*="_export_btn"],[class*="_csv_upload"]) button::before,
 .st-key-domain_codes button::after {
   content: ""; mask: var(--icon) center / contain no-repeat; background: currentColor;
   width: 16px; height: 16px; flex: none;
 }
 :is([class*="st-key-ws_rename_btn_"],[class*="st-key-ws_del_btn_"],[class*="st-key-del_row_"],
-    [class*="st-key-p3_repairopen_"],.st-key-p3_drawer_close,[class*="_pgprev"],[class*="_pgnext"]) .stButton button {
+    [class*="st-key-p3_repairopen_"],[class*="_pgprev"],[class*="_pgnext"]) .stButton button {
   padding: 0; gap: 0; width: 40px; min-width: 40px; justify-content: center;
 }
 :is([class*="st-key-ws_rename_btn_"],[class*="st-key-ws_del_btn_"],[class*="st-key-del_row_"],
-    [class*="st-key-p3_repairopen_"],.st-key-p3_drawer_close,[class*="_pgprev"],[class*="_pgnext"]) button p {
+    [class*="st-key-p3_repairopen_"],[class*="_pgprev"],[class*="_pgnext"]) button p {
   position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
 }
 [data-baseweb="popover"] .stHorizontalBlock:has([class*="st-key-ws_pick_"]) {
@@ -496,6 +484,61 @@ body:has(#ui-theme-dark) {
   :is(.st-key-pe_dup,.st-key-pe_imp_toggle,.st-key-pe_save_top,.st-key-add_domain_code) button p {
     position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
   }
+}
+
+/* Re-pair dialog. It renders outside .stApp; Streamlit sets header and body spacing and type inline. */
+[data-testid="stDialog"] [role="dialog"] {
+  background: var(--taste-ground); color: var(--taste-ink); font: var(--body);
+  border: 1px solid var(--taste-line); border-radius: var(--taste-radius);
+}
+[data-testid="stDialog"] [role="dialog"] > div:first-child {
+  padding: var(--md) var(--lg) var(--sm) !important; font: var(--section) !important; color: var(--taste-ink);
+}
+[data-testid="stDialog"] [role="dialog"] > div:first-child :is(p,[data-testid="stMarkdownContainer"]) {
+  font: var(--section) !important; color: var(--taste-ink);
+}
+[data-testid="stDialog"] [role="dialog"] > div:nth-child(2) {
+  padding: var(--sm) var(--lg) var(--lg) !important; color: var(--taste-ink) !important; font: var(--body) !important;
+}
+[data-testid="stDialog"] [role="dialog"] > button { color: var(--taste-ink); top: calc(var(--md) + var(--xs)); }
+[data-testid="stDialog"] .st-key-p3_annotation_detail {
+  background: var(--taste-raised); border: 1px solid var(--taste-line);
+  padding: var(--sm) var(--md); border-radius: var(--taste-radius);
+}
+[data-testid="stDialog"] .st-key-p3_annotation_detail.stVerticalBlock { gap: var(--xs); }
+
+/* Stage | rail. Matches only the outer block, never the preview or action grids inside it. */
+[data-testid="stDialog"] .stHorizontalBlock:has(> .stColumn .st-key-p3_annotation_detail) {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: var(--md); align-items: start;
+}
+[data-testid="stDialog"] .stHorizontalBlock:has(> .stColumn .st-key-p3_annotation_detail) > .stColumn {
+  width: 100%; min-width: 0;
+}
+[data-testid="stDialog"] :is(.st-key-pair_preview,.st-key-pair_actions) .stHorizontalBlock {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr));
+}
+[data-testid="stDialog"] .st-key-pair_preview .stHorizontalBlock { align-items: start; }
+[data-testid="stDialog"] .st-key-pair_actions .stHorizontalBlock { align-items: end; }
+[data-testid="stDialog"] :is(.st-key-pair_preview,.st-key-pair_actions) .stColumn { width: 100%; min-width: 0; }
+.st-key-pair_preview .ui-label { min-height: var(--xl); }
+/* Images have no toolbar actions inside a dialog; the empty container shows as a stray dot. */
+[data-testid="stDialog"] .st-key-pair_preview [data-testid="stElementToolbar"] { display: none; }
+@media (min-width: 1024px) {
+  [data-testid="stDialog"] .stHorizontalBlock:has(> .stColumn .st-key-p3_annotation_detail) {
+    grid-template-columns: minmax(0,1fr) 360px;
+  }
+  /* The previews stay in view while the dialog scrolls the field list. */
+  [data-testid="stDialog"] .stHorizontalBlock:has(> .stColumn .st-key-p3_annotation_detail) > .stColumn:first-child {
+    position: sticky; top: 0; align-self: start;
+  }
+  [data-testid="stDialog"] .st-key-pair_preview img { max-height: calc(100vh - 360px); object-fit: contain; object-position: left top; }
+}
+@media (max-width: 767px) {
+  [data-testid="stDialog"] > div { padding-top: var(--md); }
+  [data-testid="stDialog"] [role="dialog"] { margin: var(--sm); }
+  [data-testid="stDialog"] [role="dialog"] > div:first-child { padding: var(--md) var(--md) var(--sm) !important; }
+  [data-testid="stDialog"] [role="dialog"] > div:nth-child(2) { padding: var(--sm) var(--md) var(--md) !important; }
+  [data-testid="stDialog"] .st-key-pair_preview .stHorizontalBlock { grid-template-columns: minmax(0,1fr); }
 }
 
 """

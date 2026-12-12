@@ -416,10 +416,17 @@ def get_page_dims_from_pdf(pdf_path: Path) -> dict[int, tuple[float, float]]:
         doc.close()
 
 
-def render_page_with_box(pdf_path: Path, page_num: int, rect: list[float], width_px: int = 480) -> bytes | None:
-    """PNG of one page with `rect` outlined, or None if the page can't be shown.
+def render_page_with_box(
+    pdf_path: Path,
+    page_num: int,
+    rect: list[float],
+    width_px: int = 480,
+    zoom_to_box: bool = False,
+) -> bytes | None:
+    """PNG of one page with `rect` highlighted, or None if the page can't be shown.
 
-    Draws on an in-memory copy; the file is never saved.
+    `zoom_to_box` crops to a full-width band around the box. Draws on an in-memory
+    copy; the file is never saved.
     """
     try:
         doc = fitz.open(str(pdf_path))
@@ -429,12 +436,29 @@ def render_page_with_box(pdf_path: Path, page_num: int, rect: list[float], width
         if not 1 <= page_num <= doc.page_count:
             return None
         page = doc[page_num - 1]
+        clip = None
         if len(rect) == 4 and rect[2] > rect[0] and rect[3] > rect[1]:
-            page.draw_rect(fitz.Rect(rect), color=(0.84, 0.1, 0.13), width=1.5)
+            red = (0.84, 0.1, 0.13)
+            page.draw_rect(fitz.Rect(rect), color=red, fill=red, width=2.5, fill_opacity=0.14)
+            if zoom_to_box:
+                clip = _band_around(page, fitz.Rect(rect))
         zoom = width_px / page.rect.width
-        return page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False).tobytes("png")
+        pixmap = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, alpha=False)
+        return pixmap.tobytes("png")
     finally:
         doc.close()
+
+
+def _band_around(page: fitz.Page, box: fitz.Rect) -> fitz.Rect | None:
+    """Full-width strip of `page` centred on `box`; None when the box is off the page."""
+    shown = box * page.rotation_matrix  # boxes are unrotated coordinates, clips are not
+    if not shown.intersects(page.rect):
+        return None
+    page_h = page.rect.height
+    height = min(page_h, max(0.35 * page_h, 1.4 * shown.height))
+    top = (shown.y0 + shown.y1 - height) / 2
+    top = min(max(top, page.rect.y0), page.rect.y1 - height)
+    return fitz.Rect(page.rect.x0, top, page.rect.x1, top + height)
 
 
 def get_pdf_page_count(pdf_path: Path) -> int:
