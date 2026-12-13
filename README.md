@@ -1,342 +1,148 @@
 # CRF-Migrate
 
-A Python desktop tool for migrating SDTM annotations between annotated CRF (aCRF) PDF versions in clinical trials. Built with a Streamlit UI and a configurable YAML rule engine — no code changes are needed when adapting to new CRF formats or EDC systems.
+CRF-Migrate moves SDTM annotations from an annotated CRF (aCRF) to a new version of the blank CRF. When a study's CRF changes, you would normally have to re-place every annotation by hand. CRF-Migrate reads the old aCRF, finds the matching fields in the new CRF, lets you review and fix the pairings, and writes a new annotated PDF.
+
+It runs on your own computer as a local web app. Your PDFs stay on your machine.
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Streamlit](https://img.shields.io/badge/streamlit-1.49%2B-red)
-![Tests](https://img.shields.io/badge/tests-484%20passing-brightgreen)
-![Coverage](https://img.shields.io/badge/coverage-92%25-green)
 
-## Overview
+![Phase 3: matches waiting for review](docs/screenshots/04_phase3_match.png)
 
-When a study updates its blank CRF between versions, all SDTM annotations from the previous annotated CRF must be manually re-applied to the new version — a time-consuming and error-prone process. CRF-Migrate automates this by:
+## What it does
 
-1. **Extracting** existing SDTM annotations from the source aCRF PDF
-2. **Extracting** form fields from the new blank target CRF PDF
-3. **Matching** annotations to fields using exact, fuzzy, and position-based strategies
-4. **Writing** approved annotations onto the target PDF with full style preservation
+- **Reads your existing aCRF.** It pulls out every SDTM annotation with its form, visit, nearby field label and style. It also picks up the arrow connectors that point from an annotation to a field.
+- **Reads the new blank CRF.** It finds each form and its fields: text fields, dates, checkboxes and section headers.
+- **Matches annotations to fields.** Same label on the same form is an exact match and is approved for you. Similar labels become fuzzy matches. When no label fits, it falls back to the annotation's position on the page. Anything that is not exact waits for your review.
+- **Lets you fix the pairings.** The Re-pair window shows the old page and the new page side by side, with suggested fields and a search by form. **Zoom to box** zooms both pages in on the annotation.
+- **Writes the new aCRF.** You get a PDF with the approved annotations and arrows in place, plus a QC report that lists what was written, skipped or still waiting for review.
+- **Adapts to your CRF style through profiles.** Rules for sorting annotations, finding form names and visits, matching thresholds and output style all live in a profile, which you edit in the app. No code changes are needed.
+- **Lets you edit in bulk.** Each phase can export its records to CSV and import them back after you edit them in Excel.
+- **Keeps each study separate.** Every workspace keeps its own files, and you can switch, rename or delete workspaces from the sidebar.
+- **Has light and dark themes.**
 
-All classification and matching behavior is controlled by YAML profiles. The same codebase handles CDISC standard, Medidata Rave, Veeva Vault, and any custom EDC layout — just swap the profile.
+## Requirements
 
-## Installation
+- Python 3.10 or newer
+- Streamlit 1.49 or newer, below 1.56. This is installed for you. 1.49 is the first version with the large Re-pair window.
+- A recent version of Chrome, Edge, Firefox or Safari
 
-**Requirements:** Python 3.10+
+## Install
 
 ```bash
 git clone https://github.com/linm1/CRF-Migrate.git
 cd CRF-Migrate
-pip install -e .
-```
 
-### Optional: virtual environment
-
-```bash
 python -m venv .venv
 # Windows
 .venv\Scripts\activate
-# macOS/Linux
+# macOS / Linux
 source .venv/bin/activate
 
 pip install -e .
 ```
 
-## Usage
+## Start the app
 
 ```bash
 streamlit run app.py
 ```
 
-The app opens at `http://localhost:8501`. Follow the phase-locked navigation in the sidebar:
+Your browser opens at `http://localhost:8501`. If it doesn't, open that address yourself.
 
-| Step | Page | What you do |
-|------|------|-------------|
-| 0 | Profile Editor | Select or configure a YAML profile for your EDC system |
-| 1 | Phase 1 | Upload source aCRF PDF → extract annotations → review/edit |
-| 2 | Phase 2 | Upload target CRF PDF → extract fields → review/edit |
-| 3 | Phase 3 | Run matching → review results → approve/reject/assign |
-| 4 | Phase 4 | Generate output aCRF → download PDF + QC report |
+## Getting started
 
-Each phase writes a JSON artifact to the session workspace. Editing a phase automatically invalidates all downstream phases.
+You need two PDFs: the **source aCRF** (the previous version, with annotations) and the **target CRF** (the new blank version). The sidebar takes you through the steps in order. A phase unlocks once the step before it is done.
 
-## Project Structure
+### 1. Choose a profile
 
-```
-CRF-Migrate/
-├── app.py                    # Streamlit entry point
-├── ui/
-│   ├── components.py         # Shared widgets, PDF utilities, phase invalidation
-│   ├── profile_editor.py     # Profile selector, rule editor, rule tester
-│   ├── loader.py             # Loading animation (SMIL SVG)
-│   ├── phase1_review.py      # Annotation extraction & review
-│   ├── phase2_review.py      # Field extraction & review
-│   ├── phase3_review.py      # Match dashboard, approve/reject, manual assign
-│   └── phase4_review.py      # Output generation & QC report
-├── src/
-│   ├── models.py             # Pydantic v2 data models (Annotation/Field/MatchRecord)
-│   ├── profile_models.py     # Profile schema (Pydantic v2)
-│   ├── profile_loader.py     # YAML load, validation, inheritance resolution
-│   ├── rule_engine.py        # Stateless rule evaluation (no PDF/UI dependencies)
-│   ├── extractor.py          # Phase 1: extract annotations from source PDF
-│   ├── field_parser.py       # Phase 2: extract fields from target PDF
-│   ├── matcher.py            # Phase 3: 4-pass matching algorithm
-│   ├── writer.py             # Phase 4: write annotations to target PDF
-│   ├── session.py            # Session workspace & audit log management
-│   └── csv_handler.py        # CSV import/export for all record types
-├── profiles/
-│   ├── cdisc_standard.yaml   # Default CDISC profile
-│   ├── rave_medidata.yaml    # Medidata Rave profile
-│   └── veeva_vault.yaml      # Veeva Vault profile
-└── tests/                    # 484 tests, 92% coverage
-```
+![Profile Editor with the Rule Tester](docs/screenshots/01_profile_editor.png)
 
-## Profiles
+The active profile is shown in the sidebar under **Active profile**. Click **Change** to pick a different one. `cdisc_standard` is the default and works for most CDISC-style aCRFs. `rave_medidata` and `veeva_vault` are also included.
 
-Profiles are the only mechanism for adapting to different CRF formats. No code changes are ever needed.
+Open **Profile Editor** to look at the rules or change them:
 
-### Built-in profiles
+| Tab | What you set |
+|-----|--------------|
+| Domains | The SDTM domain codes the rules know about |
+| Classification | Rules that sort each annotation into `sdtm_mapping`, `domain_label`, `not_submitted`, `note` or `_exclude`. Rules run from top to bottom and the first one that matches wins. Use the **Rule Tester** below the list to try a piece of text before you save. |
+| Visits | Patterns that turn page header text into visit names |
+| Form Name | How the form name is found on each page, for example the largest bold text in the top part of the page |
+| Matching | The four match thresholds: exact, fuzzy same form, fuzzy across forms, and position fallback |
+| Style | Font, size and colors of the output annotations, or **Use source annotation style** to keep the original look |
+| YAML | The whole profile as YAML, with **Download YAML** |
 
-| Profile | Description |
-|---------|-------------|
-| `cdisc_standard` | Default — CDISC-compliant annotation patterns |
-| `rave_medidata` | Medidata Rave EDC conventions |
-| `veeva_vault` | Veeva Vault EDC conventions |
+**Duplicate** copies the current profile so you can make your own. **Import** loads a profile from a YAML file. Your changes are kept as a draft until you click **Save**.
 
-## Profile Editor
+### 2. Phase 1: Extract annotations
 
-The Profile Editor is the control center for adapting CRF-Migrate to any EDC system. Access it from the sidebar — it is always available regardless of phase status.
+![Phase 1: annotations from the source aCRF](docs/screenshots/02_phase1_annotations.png)
 
-### Toolbar
+Upload the source aCRF and click **Extract Annotations & Fields**. The counts show how many annotations were found and how they were sorted. Go through them page by page on the **SDTM Annotations** tab, open one to fix its text, category, form or visit, and use **Add New Annotation** for anything that was missed. The **CRF Fields** tab shows the fields found on the source pages.
 
-Three buttons appear at the top right of the editor:
+### 3. Phase 2: Extract fields
 
-| Button | What it does |
-|--------|-------------|
-| **DUPLICATE** | Clones the active profile under a new name — use this to create a custom profile based on a built-in one |
-| **IMPORT** | Loads a YAML file from disk as a new profile |
-| **SAVE** | Validates and persists all unsaved changes to the profile YAML file |
+![Phase 2: fields from the target CRF](docs/screenshots/03_phase2_fields.png)
 
-> Changes are held in a draft until you click **SAVE**. Navigating away without saving discards the draft.
+Upload the new blank CRF and click **Extract Fields**. Check the forms and fields that were found and fix or add any that are wrong.
 
-### Switching profiles
+### 4. Phase 3: Match
 
-Use the **Profile** dropdown in the sidebar to switch between profiles. The active profile name is shown below the dropdown.
+Click **Run Matching**. The top cards show the exact match rate and how many matches there are of each type. By default the list shows only the matches that need you: fuzzy, position-only and unmatched. Use the **Match Type** and **Status** filters to see the others. If exact matches are waiting for approval, for example after a CSV import, **Batch Approve Exact** approves all of them at once.
 
----
+Click the re-pair button on a row to open the **Re-pair field** window:
 
-### Tab: Domains
+![Re-pair window zoomed to the annotation](docs/screenshots/05_phase3_repair.png)
 
-![Domains tab](docs/screenshots/02_profile_editor_domains.png)
+- On the left you see the source page (before) and the target page (after), with the annotation and the field you picked marked on them. **Zoom to box** zooms in on them, and **Show full page** zooms back out.
+- On the right, pick a field from **Top Suggestions**, or choose a form under **Browse By Form** and filter its fields.
+- Click **Confirm** to keep your pick, or **Skip** to leave the match as it is.
 
-The **Domains** tab manages the list of SDTM domain codes recognized by the rule engine.
+### 5. Phase 4: Output
 
-**To add a domain code:**
-1. Type the code (e.g. `SUPPAE`) in the text field
-2. Click **+ ADD**
-3. The new badge appears in the grid
+![Phase 4: output aCRF and QC counts](docs/screenshots/06_phase4_output.png)
 
-**To remove a domain code:**
-- Click the **×** on any badge
+Click **Generate**. Only approved matches are written. The cards show how many annotations were written, skipped, unmatched, still waiting for re-pairing, or moved slightly to fit their field. A line below them shows how many arrows were written. Look through the result in the preview, then click **Download PDF** and **Download QC report (JSON)**.
 
-Domain codes are used by `classification_rules` with the `domain_in` condition — rules that match annotations whose text references a known domain.
+If you change something in an earlier phase, the later phases are cleared and you run them again.
 
----
+## Workspaces
 
-### Tab: Classification
+Each workspace is a folder under `sessions/` that keeps everything for one migration:
 
-![Classification Rules](docs/screenshots/03_profile_editor_classification.png)
+| File | Contents |
+|------|----------|
+| `source_acrf.pdf`, `target_crf.pdf` | The PDFs you uploaded |
+| `annotations.json`, `arrows.json` | Phase 1 results |
+| `fields.json` | Phase 2 results |
+| `matches.json` | Phase 3 results, including your re-pairs |
+| `output_acrf.pdf`, `qc_report.json`, `arrow_matches.json` | Phase 4 results |
+| `audit_log.json` | A timestamped list of what was done |
+| `*_export.csv` | Written when you click **Export CSV** |
 
-The **Classification** tab defines how each annotation is categorized. Rules are evaluated top-to-bottom; the first matching rule wins.
+Under **Workspace** in the sidebar, click **Change** to start a new session, switch to another one, rename it or delete it.
 
-**Rule categories and their colors:**
+## Dark mode
 
-| Category | Color | Meaning |
-|----------|-------|---------|
-| `sdtm_mapping` | Blue | Standard SDTM variable annotation |
-| `domain_label` | Yellow | Domain header label (e.g. `AE (Adverse Events)`) |
-| `not_submitted` | Green | "Not submitted" placeholder annotation |
-| `note` | Gray | Informational note annotation |
-| `_exclude` | Red | Annotation is filtered out entirely |
+![Dark theme](docs/screenshots/07_dark_mode.png)
 
-**To expand a rule:** Click the arrow to the left of a rule row to reveal its conditions and controls.
+Use **Use dark theme** / **Use light theme** at the top of the sidebar to switch.
 
-![Rule expanded](docs/screenshots/04_classification_rule_expanded.png)
+## Opening the output in other PDF viewers
 
-**Available conditions:**
+The output PDF works with Adobe Acrobat. In Kofax Power PDF you can edit, move and resize the annotations, but an annotation's border can change to its text color when you resize it ([issue #9](https://github.com/linm1/crf-migrate/issues/9)).
 
-| Condition | Example | Description |
-|-----------|---------|-------------|
-| `contains` | `[NOT SUBMITTED]` | Text contains this substring |
-| `starts_with` | `Note:` | Text starts with this prefix |
-| `regex` | `^([A-Z]{2,4})` | Full Python regex match |
-| `subject_is` | `Sticky Note` | PDF annotation subject field equals this |
-| `domain_in` | *(uses domain_codes list)* | Annotation text references a known domain |
-| `max_length` | `0` | Text length is at most N characters |
-| `min_length` | `5` | Text length is at least N characters |
-| `multi_line` | `true` | Text contains a newline |
-| `fallback` | `true` | Always matches — place last as a catch-all |
-
-> Within one rule, all conditions use AND logic. For OR logic, create separate rules.
-
-**To add a rule:** Click **＋ ADD RULE** at the bottom of the list.
-
-**Rule Tester:** Below the rule list, paste sample annotation text and an optional domain/subject to see which rule fires and what category is assigned — useful for validating regex patterns before saving.
-
----
-
-### Tab: Visits
-
-![Visits tab](docs/screenshots/05_profile_editor_visits.png)
-
-The **Visits** tab maps regex patterns to visit names. These are used by the extractor to tag annotations with the visit they appear on.
-
-Each row is a `pattern → visit_name` mapping. Patterns are Python regexes matched against page header text.
-
----
-
-### Tab: Form Name
-
-![Form Name tab](docs/screenshots/06_profile_editor_formname.png)
-
-The **Form Name** tab configures how the form name is extracted from each CRF page (Phase 2).
-
-| Setting | Description |
-|---------|-------------|
-| **Strategy** | `first_bold_text` |
-| **Top region fraction** | Fraction of page height to scan (e.g. `0.15` = top 15%) |
-| **Label prefixes** | Prefixes to strip (e.g. `Form:`, `CRF:`) |
-| **Exclude patterns** | Regex patterns that should never be treated as a form name |
-
----
-
-### Tab: Matching
-
-![Matching Config](docs/screenshots/07_profile_editor_matching.png)
-
-The **Matching** tab exposes the four confidence thresholds used by the Phase 3 matching algorithm.
-
-| Threshold | Default | Description |
-|-----------|---------|-------------|
-| **Exact threshold** | 1.00 | Confidence assigned to exact form + field matches |
-| **Fuzzy same-form threshold** | 0.80 | Minimum `token_sort_ratio` for same-form fuzzy matches |
-| **Fuzzy cross-form threshold** | 0.90 | Minimum `token_sort_ratio` for cross-form fuzzy matches |
-| **Position fallback confidence** | 0.50 | Confidence assigned to coordinate-scaled position matches |
-
-Raise fuzzy thresholds to reduce false positives; lower them to increase recall on heavily reformatted CRFs.
-
----
-
-### Tab: Style
-
-![Style tab](docs/screenshots/08_profile_editor_style.png)
-
-The **Style** tab controls how annotations look in the output PDF.
-
-| Setting | Description |
-|---------|-------------|
-| **Font size** | Point size for `sdtm_mapping` / `note` annotations |
-| **Domain label font size** | Point size specifically for `domain_label` annotations |
-| **Text color (R, G, B)** | RGB floats 0.0–1.0 for annotation text |
-| **Border color (R, G, B)** | RGB floats 0.0–1.0 for annotation border/fill |
-
-The color swatch next to each row shows a live preview of the current color.
-
-> Default: black text `[0, 0, 0]`, black border `[0, 0, 0]` — matching the standard aCRF convention. Supposed to stick with default as per MSG.
-
----
-
-### Tab: YAML
-
-![YAML tab](docs/screenshots/09_profile_editor_yaml.png)
-
-The **YAML** tab shows the full resolved profile as a live preview (terminal aesthetic). Use it to:
-- Verify that edits have the correct structure before saving
-- Download the profile YAML for external editing or version control
-
-Click **Download** to save the current draft as a `.yaml` file.
-
-## Matching Algorithm
-
-Phase 3 runs four cascading passes. Each pass only processes annotations not yet matched by a previous pass:
-
-1. **Exact** — same `form_name` + identical `anchor_text`/`label` (case-insensitive)
-2. **Fuzzy same-form** — `rapidfuzz token_sort_ratio` within the same form (default threshold: 80%)
-3. **Fuzzy cross-form** — same algorithm across all remaining fields (default threshold: 90%)
-4. **Position fallback** — coordinate scaling from source to target page dimensions; domain labels use absolute placement
-
-Each match record carries a `confidence` score, `match_type`, and `status` (approved / re-pairing).
-
-## PDF Viewer Compatibility
-
-Phase 4 output is authored with PyMuPDF and round-trips correctly in Adobe Acrobat. Kofax Power PDF interprets the same FreeText annotation structure differently, so `writer.py` applies two additional fixes for Kofax compatibility:
-
-- **`/CL` removal** — PyMuPDF unconditionally writes a `/CL` (callout-line) key with no matching `/IT` intent, which Kofax treats as a locked callout, blocking both content editing and drag/resize. `writer.py` strips it from every annotation.
-- **`/RC` + `/DS` writing** — Kofax regenerates an annotation's appearance from `/RC` (rich content) and `/DS` (default style), not `/DA`, when it's resized. Writing both unconditionally preserves bold/italic/font-family through a resize.
-
-**Known limitation:** border color can still shift to match text color when an annotation is resized in Kofax — a separate, unresolved mechanism tracked in [issue #9](https://github.com/linm1/crf-migrate/issues/9). See `docs/unknowns/kofax-power-pdf-compat/interview-log.md` for the full diagnostic trail.
-
-## CSV Workflow
-
-All three record types support CSV round-trips for bulk editing outside the app:
-
-```
-Export CSV → edit in Excel/Numbers → Import CSV → review changes in app
-```
-
-- **Annotations CSV**: all fields including `rect`, `style`, `anchor_rect` (JSON-serialized)
-- **Fields CSV**: all fields including `rect`
-- **Matches CSV**: all fields including `target_rect`, `field_id` (blank = unmatched)
-
-## Session Workspace
-
-Each app session creates a `sessions/session_<timestamp>/` directory containing:
-
-```
-annotations.json      # Phase 1 output
-fields.json           # Phase 2 output
-matches.json          # Phase 3 output
-output_acrf.pdf       # Phase 4 output
-qc_report.json        # Phase 4 QC summary
-audit_log.json        # Timestamped record of all user actions
-active_profile.yaml   # Snapshot of the profile used in this session
-source_acrf.pdf       # Uploaded source PDF
-target_crf.pdf        # Uploaded target PDF
-```
-
-## Development
+## For contributors
 
 ```bash
-# Install dev dependencies
 pip install -e ".[dev]"
-
-# Run all tests
 pytest
-
-# Run with coverage
-pytest --cov=src --cov-report=term-missing
-
-# Run a single test file
-pytest tests/test_matcher.py -v
 ```
 
-### Test coverage by module
-
-| Module | Coverage |
-|--------|----------|
-| `models.py` | 100% |
-| `profile_models.py` | 100% |
-| `rule_engine.py` | 99% |
-| `writer.py` | 97% |
-| `field_parser.py` | 96% |
-| `matcher.py` | 94% |
-| `session.py` | 92% |
-| `profile_loader.py` | 91% |
-| `csv_handler.py` | 89% |
-| `extractor.py` | 88% |
-| `pdf_utils.py` | 70% |
-| **Total** | **92%** |
+The app starts from `app.py`. The pages are in `ui/`, the extraction, matching and writing code is in `src/`, and the profiles are in `profiles/`. Design notes and investigations are in `docs/`.
 
 ## License
 
-PyMuPDF (used for PDF annotation read/write) is licensed under **AGPL-3.0**. If AGPL is not acceptable for your use case, `pypdf` (BSD-3-Clause) can be substituted with reduced annotation fidelity.
+CRF-Migrate uses PyMuPDF, which is licensed under **AGPL-3.0**. If AGPL does not work for you, `pypdf` (BSD-3-Clause) can replace it, but annotations would be copied less exactly.
 
-All other project code is provided as-is for internal/research use.
+All other project code is provided as is, for internal or research use.
