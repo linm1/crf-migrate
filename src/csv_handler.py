@@ -65,7 +65,7 @@ def import_annotations_csv(
         new rows. flagged_deletion_ids are IDs of existing records missing from
         the CSV.
     """
-    df = pd.read_csv(path, encoding="utf-8", dtype=str)
+    df = pd.read_csv(path, encoding="utf-8", dtype=str, keep_default_na=False)
     df = df.fillna("")
 
     csv_ids: set[str] = set()
@@ -151,7 +151,7 @@ def import_fields_csv(
     Returns:
         (updated_records, flagged_deletion_ids)
     """
-    df = pd.read_csv(path, encoding="utf-8", dtype=str)
+    df = pd.read_csv(path, encoding="utf-8", dtype=str, keep_default_na=False)
     df = df.fillna("")
 
     csv_ids: set[str] = set()
@@ -215,7 +215,7 @@ def import_matches_csv(
         (updated_records, flagged_annotation_ids)
         flagged_annotation_ids are IDs of existing records missing from the CSV.
     """
-    df = pd.read_csv(path, encoding="utf-8", dtype=str).fillna("")
+    df = pd.read_csv(path, encoding="utf-8", dtype=str, keep_default_na=False).fillna("")
     id_to_row: dict[str, dict] = {}
     for _, row in df.iterrows():
         row_dict = row.to_dict()

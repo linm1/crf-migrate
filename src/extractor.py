@@ -5,6 +5,7 @@ for classification, form name extraction, and visit detection.
 """
 import hashlib
 import html
+import math
 import re
 import uuid
 import warnings
@@ -24,13 +25,15 @@ _ANCHOR_CHECKBOX_RE = re.compile(
     r"^\s*(yes|no|y\s*/\s*n|yes\s*/\s*no)\s*$|[□☐☑✓✗]",
     re.IGNORECASE,
 )
-_DEVICE_RGB_PATTERN = re.compile(r"([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+rg")
+_DEVICE_RGB_PATTERN = re.compile(
+    r"(?<![\w.+-])([+-]?[\d.]+)\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)\s+rg\b"
+)
 _RC_RGB_COLOR_PATTERN = re.compile(
     r"rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)",
     re.IGNORECASE,
 )
 _RC_COLOR_DECL_PATTERN = re.compile(
-    r"(?<![-\w])color\s*:\s*(#[0-9a-fA-F]{3}\b|#[0-9a-fA-F]{6}\b|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))",
+    r"(?<![-\w])color\s*:\s*([^;\"'<>{}]+)",
     re.IGNORECASE,
 )
 _RC_STYLE_ATTR_PATTERN = re.compile(r'style\s*=\s*"([^"]*)"', re.IGNORECASE)
@@ -380,13 +383,19 @@ def _dedup_annotations(records: list[AnnotationRecord]) -> list[AnnotationRecord
 def _parse_device_rgb(raw: str) -> list[float] | None:
     """Extract a PDF DeviceRGB color (``r g b rg``) from a content string."""
     color_match = _DEVICE_RGB_PATTERN.search(raw)
-    if color_match:
-        return [float(color_match.group(i)) for i in range(1, 4)]
+    if not color_match:
+        return None
+    try:
+        values = [float(color_match.group(i)) for i in range(1, 4)]
+    except ValueError:
+        return None
+    if all(math.isfinite(v) and 0.0 <= v <= 1.0 for v in values):
+        return values
     return None
 
 
 _AP_STROKE_RGB_PATTERN = re.compile(
-    r"([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+RG\b"
+    r"(?<![\w.+-])([+-]?[\d.]+)\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)\s+RG\b"
 )
 
 
@@ -409,7 +418,7 @@ def _parse_ap_border_color(doc: fitz.Document, annot: fitz.Annot) -> list[float]
         if matches:
             r, g, b = matches[-1]
             values = [float(r), float(g), float(b)]
-            if all(0.0 <= v <= 1.0 for v in values):
+            if all(math.isfinite(v) and 0.0 <= v <= 1.0 for v in values):
                 return values
     except Exception:
         pass
@@ -422,6 +431,8 @@ def _parse_css_color_value(raw_value: str) -> list[float] | None:
 
     if value.startswith("#"):
         hex_value = value[1:]
+        if not re.fullmatch(r"[0-9a-fA-F]{3}|[0-9a-fA-F]{6}", hex_value):
+            return None
         if len(hex_value) == 3:
             hex_value = "".join(ch * 2 for ch in hex_value)
         return [int(hex_value[index:index + 2], 16) / 255.0 for index in (0, 2, 4)]
@@ -704,7 +715,7 @@ def _nearest_text_block_to_point(
     the longer neighbour on the next row. Instead: prefer blocks whose
     vertical band contains the point's y (+/- _HEAD_ROW_TOLERANCE_PT) and take
     the smallest vertical gap then point-to-box-edge distance within *radius*;
-    with no usable text on the row, only a block within _HEAD_OFF_ROW_REACH_PT
+    with no usable text on the row, only a block within min(radius, _HEAD_OFF_ROW_REACH_PT)
     of its edge counts —
     otherwise no head (the arrow resolves unresolved and is flagged in QC).
 
@@ -729,7 +740,7 @@ def _nearest_text_block_to_point(
     if best is None:
         # Nothing usable on the row: only a block hugging the point counts.
         best = min(blocks, key=lambda b: _rect_edge_dist(point, b["rect"]), default=None)
-        if best is None or _rect_edge_dist(point, best["rect"]) > _HEAD_OFF_ROW_REACH_PT:
+        if best is None or _rect_edge_dist(point, best["rect"]) > min(radius, _HEAD_OFF_ROW_REACH_PT):
             return "", None
     rect = best["rect"]
     return best["text"].strip(), (float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3]))
@@ -908,10 +919,13 @@ def extract_arrows(
                     head_vertex, clean_blocks, arrow_cfg.head_text_search_radius_pt
                 )
                 if not head_text:
+                    off_row_reach = min(
+                        arrow_cfg.head_text_search_radius_pt, _HEAD_OFF_ROW_REACH_PT
+                    )
                     qc_issues.append(
                         f"Page {page_num}: arrow head at {head_vertex} has no text "
                         f"on its row within {arrow_cfg.head_text_search_radius_pt}pt "
-                        f"or hugging it within {_HEAD_OFF_ROW_REACH_PT}pt — kept "
+                        f"or hugging it within {off_row_reach}pt — kept "
                         "unresolved (head_text='')."
                     )
 

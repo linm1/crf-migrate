@@ -184,7 +184,7 @@ def _clamp_to_page(
     rect: list[float], page_w: float, page_h: float
 ) -> tuple[list[float], bool]:
     """Shift rect into [0, page_w] x [0, page_h]. Returns (clamped_rect, was_adjusted)."""
-    if page_w <= 0 or page_h <= 0:
+    if page_w <= 0 or page_h <= 0 or not _is_finite_rect4(rect):
         return rect, False
     x0, x1 = _shift_interval(rect[0], rect[2], page_w)
     y0, y1 = _shift_interval(rect[1], rect[3], page_h)
@@ -286,6 +286,8 @@ def _compute_scaled_rect(
     target_dims: tuple[float, float],
 ) -> list[float]:
     """Scale a rect from source page coordinates to target page coordinates."""
+    if not _is_finite_rect4(rect):
+        return list(rect)
     sx = target_dims[0] / source_dims[0]
     sy = target_dims[1] / source_dims[1]
     return [rect[0] * sx, rect[1] * sy, rect[2] * sx, rect[3] * sy]
@@ -436,32 +438,86 @@ def _bipartite_assign(
     return _exact_max_weight_assignment(matrix, threshold_pct)
 
 
-def _prox_assign(annots, candidate_fields, results, unmatched_annot_ids, emit_fn, row_y_fn):
-    """Assign each annotation to the nearest unclaimed field by anchor Y.
+def _prox_assign(
+    annots,
+    candidate_fields,
+    results,
+    unmatched_annot_ids,
+    emit_fn,
+    row_y_fn,
+    annot_row: list[int] | None = None,
+):
+    """Assign each sibling row of annotations to an order-preserving target field.
 
-    Used when candidate_fields outnumbers annots so that row-index arithmetic
-    (which always starts at index 0) would map annotations to the wrong fields.
-    Greedy nearest-neighbour in anchor-Y order; ties broken by document order.
+    Used when candidate_fields outnumber distinct anchor rows so row-index
+    arithmetic (which starts at index 0) does not pull annotations onto top
+    header fields. Solves exact minimum total vertical L1 distance via O(R*F)
+    dynamic programming over sibling rows (annotations within 5 px share one
+    field slot) and strictly increasing field indices in Y order.
     """
-    claimed: set[int] = set()
-    sorted_by_y = sorted(range(len(annots)), key=lambda i: row_y_fn(annots[i]))
+    if not annots or not candidate_fields:
+        return
+
+    if annot_row is not None:
+        by_row: dict[int, list[AnnotationRecord]] = defaultdict(list)
+        for a, ridx in zip(annots, annot_row):
+            by_row[ridx].append(a)
+        row_groups = [
+            sorted(by_row[ridx], key=row_y_fn)
+            for ridx in sorted(by_row)
+        ]
+    else:
+        order = sorted(range(len(annots)), key=lambda i: row_y_fn(annots[i]))
+        row_groups = []
+        prev_y: float | None = None
+        for i in order:
+            a = annots[i]
+            y = row_y_fn(a)
+            if prev_y is None or (y - prev_y) > 5.0:
+                row_groups.append([a])
+            else:
+                row_groups[-1].append(a)
+            prev_y = y
+
+    row_groups.sort(key=lambda grp: row_y_fn(grp[0]))
+    sorted_fields = sorted(candidate_fields, key=lambda f: f.rect[1])
+    n_rows = len(row_groups)
+    n_fields = len(sorted_fields)
+
+    if n_fields <= n_rows:
+        chosen = [min(r, n_fields - 1) for r in range(n_rows)]
+    else:
+        row_ys = [row_y_fn(grp[0]) for grp in row_groups]
+        dp = [[float("inf")] * n_fields for _ in range(n_rows)]
+        parent = [[-1] * n_fields for _ in range(n_rows)]
+        for j in range(0, n_fields - n_rows + 1):
+            dp[0][j] = abs(sorted_fields[j].rect[1] - row_ys[0])
+        for r in range(1, n_rows):
+            best_prev = float("inf")
+            best_j = -1
+            for j in range(r, n_fields - n_rows + r + 1):
+                cand_cost = dp[r - 1][j - 1]
+                if cand_cost < best_prev:
+                    best_prev = cand_cost
+                    best_j = j - 1
+                dp[r][j] = best_prev + abs(sorted_fields[j].rect[1] - row_ys[r])
+                parent[r][j] = best_j
+
+        last_j = min(range(n_rows - 1, n_fields), key=lambda j: (dp[n_rows - 1][j], j))
+        chosen = [0] * n_rows
+        cur = last_j
+        for r in range(n_rows - 1, -1, -1):
+            chosen[r] = cur
+            cur = parent[r][cur]
+
     assignments: dict[str, "FieldRecord"] = {}
-    for i in sorted_by_y:
-        a = annots[i]
-        ay = row_y_fn(a)
-        best_fi, best_dist = -1, float("inf")
-        for fi, f in enumerate(candidate_fields):
-            if fi in claimed:
-                continue
-            d = abs(f.rect[1] - ay)
-            if d < best_dist:
-                best_dist, best_fi = d, fi
-        if best_fi >= 0:
-            claimed.add(best_fi)
-            assignments[a.id] = candidate_fields[best_fi]
+    for r, grp in enumerate(row_groups):
+        fld = sorted_fields[chosen[r]]
+        for a in grp:
+            assignments[a.id] = fld
+
     for a in annots:
-        field = assignments.get(a.id, candidate_fields[-1])
-        results.append(emit_fn(a, field))
+        results.append(emit_fn(a, assignments[a.id]))
         unmatched_annot_ids.discard(a.id)
 
 
@@ -695,7 +751,7 @@ def _exact_pass(
                 #    belong to the same field (ridx=0 for all) — old path correct.
                 #  - len(_cand_pages)==1: cross-page Y values are not comparable.
                 _prox_assign(sorted_annots, candidate_fields, results,
-                             unmatched_annot_ids, _emit_match, _row_y)
+                             unmatched_annot_ids, _emit_match, _row_y, annot_row=annot_row)
             else:
                 for annot, ridx in zip(sorted_annots, annot_row):
                     field = candidate_fields[min(ridx, len(candidate_fields) - 1)]
@@ -824,7 +880,7 @@ def _exact_pass(
                     and len(_rf_pages) == 1
                 ):
                     _prox_assign(crank_annots, rank_fields, results,
-                                 unmatched_annot_ids, _emit_match, _row_y)
+                                 unmatched_annot_ids, _emit_match, _row_y, annot_row=annot_row)
                 else:
                     for annot, ridx in zip(crank_annots, annot_row):
                         field = rank_fields[min(ridx, len(rank_fields) - 1)]
