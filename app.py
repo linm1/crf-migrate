@@ -30,6 +30,7 @@ CLEARABLE_STATE_KEYS = [
     "phases_complete", "current_page",
     "p1_page", "p2_page", "p3_page",
     "p3_filter_type", "p3_filter_status",
+    "_p3_drawer_id", "_p3_drawer_selected",
     "sidebar_workspace",
     "arrows", "arrow_matches",
 ]

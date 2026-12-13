@@ -181,3 +181,23 @@ def test_confirm_sequence_sets_manual_and_confidence():
     final = result.model_copy(update={"confidence": predicted})
     assert final.confidence == pytest.approx(predicted)
     assert final.confidence == pytest.approx(1.0)  # exact label match + same visit
+
+
+def test_confirm_repair_matches_the_step_by_step_result():
+    from ui.phase3_review import _compute_predicted_confidence, _confirm_repair
+
+    annot = _make_annot(anchor_text="Adverse Event Term", visit="Week 1")
+    chosen = _make_field(id="f_new", label="AE Term", visit="Week 1", page=2,
+                         rect=[10.0, 400.0, 150.0, 415.0])
+    fields = [_make_field(id="f_old"), chosen]
+    matches = [_make_match(), _make_match(annotation_id="a2")]
+
+    expected = apply_manual_match(
+        matches, annot.id, chosen.id, compute_target_rect(annot, chosen, fields), chosen.page,
+    )
+    expected[0] = expected[0].model_copy(
+        update={"confidence": _compute_predicted_confidence(annot, chosen, 5.0)}
+    )
+
+    assert _confirm_repair(matches, annot, chosen, fields, 5.0) == expected
+    assert matches[0].field_id == "f_old"  # input list untouched

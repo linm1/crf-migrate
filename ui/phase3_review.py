@@ -29,6 +29,7 @@ from ui.loader import clear_loader, loader_html
 _DEFAULT_VISIT_BOOST: float = 5.0
 _DEFAULT_CROSS_FORM_THRESHOLD: float = 0.5
 _HIGH_CONFIDENCE_THRESHOLD: float = 0.9
+_PREVIEW_WIDTH_PX: int = 960
 
 _MATCH_TYPE_ORDER = ["exact", "fuzzy", "position_only", "unmatched", "manual"]
 
@@ -336,16 +337,9 @@ def _render_match_rows(
     annot_by_id = {a.id: a for a in annotations}
     fields: list[FieldRecord] = st.session_state.get("fields", [])
     field_by_id = {f.id: f for f in fields}
-    profile = st.session_state.get("profile")
-    visit_boost: float = profile.matching_config.visit_boost if profile else _DEFAULT_VISIT_BOOST
-    cross_form_threshold: float = (
-        profile.matching_config.fuzzy_cross_form_threshold if profile
-        else _DEFAULT_CROSS_FORM_THRESHOLD
-    )
 
     updated_matches = list(all_matches)
     match_index = {m.annotation_id: i for i, m in enumerate(all_matches)}
-    drawer_id: str | None = st.session_state.get("_p3_drawer_id")
 
     # Page navigator — only meaningful for rows with a real target field.
     # Rows without a paired field (position_only / unmatched / pre-assignment)
@@ -361,16 +355,9 @@ def _render_match_rows(
         real_rows = [m for m in real_rows if m.target_page == current_page_val]
     filtered = unassigned_rows + real_rows
 
-    # Decide layout: columns([2,1]) when drawer open, container() when closed
-    if drawer_id and any(m.annotation_id == drawer_id for m in filtered):
-        col_list, col_drawer = st.columns([2, 1], gap="medium")
-    else:
-        col_list = st.container()
-        col_drawer = None
-
     action_taken = False
 
-    with col_list:
+    with st.container():
         for m in filtered:
             annot = annot_by_id.get(m.annotation_id)
             field = field_by_id.get(m.field_id) if m.field_id else None
@@ -433,40 +420,135 @@ def _render_match_rows(
                             st.session_state["_p3_drawer_id"] = m.annotation_id
                             action_taken = True
 
-    # Render drawer in right column
-    if col_drawer is not None and drawer_id:
-        drawer_annot_id = drawer_id
-        drawer_m = next((m for m in all_matches if m.annotation_id == drawer_annot_id), None)
-        drawer_annot = annot_by_id.get(drawer_annot_id)
-        if drawer_m and drawer_annot:
-            with col_drawer:
-                new_matches = _render_drawer_panel(
-                    drawer_m, drawer_annot, fields, field_by_id,
-                    updated_matches, match_index, visit_boost, cross_form_threshold,
-                )
-                if new_matches is not None:
-                    updated_matches = new_matches
-                    action_taken = True
-
     if action_taken:
         session.save_matches(updated_matches)
         st.session_state["matches"] = updated_matches
         invalidate_phases([4])
         st.rerun()
 
+    # Last, so the list is already on screen behind the dialog. The row need not be in the current view.
+    drawer_id: str | None = st.session_state.get("_p3_drawer_id")
+    if drawer_id in match_index and drawer_id in annot_by_id:
+        _render_repair_dialog(drawer_id)
+    else:
+        st.session_state["_p3_drawer_id"] = None
 
-def _render_annotation_detail(
-    m: MatchRecord,
+
+# ---------------------------------------------------------------------------
+# F. Re-pair dialog
+# ---------------------------------------------------------------------------
+
+def _dismiss_repair_dialog() -> None:
+    """Forget the open re-pair dialog and its picks. Match data is not touched."""
+    annotation_id = st.session_state.get("_p3_drawer_id")
+    st.session_state["_p3_drawer_id"] = None
+    sel = dict(st.session_state.get("_p3_drawer_selected", {}))
+    sel.pop(annotation_id, None)
+    st.session_state["_p3_drawer_selected"] = sel
+    for prefix in ("p3_drawer_search_", "p3_drawer_form_", "_p3_zoom_"):
+        st.session_state.pop(f"{prefix}{annotation_id}", None)
+
+
+@st.dialog("Re-pair field", width="large", dismissible=True, on_dismiss=_dismiss_repair_dialog)
+def _render_repair_dialog(annotation_id: str) -> None:
+    """Floating re-pair view: before/after pages beside the field picker.
+
+    Reads session state on every rerun because dialog arguments are frozen when it opens.
+    """
+    session: Session | None = st.session_state.get("session")
+    matches: list[MatchRecord] = st.session_state.get("matches", [])
+    annot = next((a for a in st.session_state.get("annotations", []) if a.id == annotation_id), None)
+    match = next((m for m in matches if m.annotation_id == annotation_id), None)
+    if session is None or match is None or annot is None:
+        _dismiss_repair_dialog()
+        st.rerun()
+
+    fields: list[FieldRecord] = st.session_state.get("fields", [])
+    field_by_id = {f.id: f for f in fields}
+    profile = st.session_state.get("profile")
+    visit_boost: float = profile.matching_config.visit_boost if profile else _DEFAULT_VISIT_BOOST
+    cross_form_threshold: float = (
+        profile.matching_config.fuzzy_cross_form_threshold if profile
+        else _DEFAULT_CROSS_FORM_THRESHOLD
+    )
+    chosen_id: str | None = st.session_state.get("_p3_drawer_selected", {}).get(annotation_id)
+    chosen = field_by_id.get(chosen_id) if chosen_id else None
+    zoom_key = f"_p3_zoom_{annotation_id}"
+    zoomed: bool = st.session_state.get(zoom_key, False)
+
+    # ui/theme.py turns these two columns into stage | rail, or one column when narrow.
+    stage, rail = st.columns(2)
+    with stage:
+        _render_annotation_detail(annot)
+        st.button(
+            "Show full page" if zoomed else "Zoom to box",
+            key=f"p3_zoom_btn_{annotation_id}",
+            on_click=_toggle_flag,
+            args=(zoom_key,),
+        )
+        _render_pair_preview(match, annot, chosen, field_by_id, zoomed)
+        if chosen:
+            st.caption(f"Picked: {_field_display_label(chosen)}")
+    with rail:
+        with st.container(key="pair_actions"):
+            skip_col, confirm_col = st.columns(2)
+        with skip_col:
+            if st.button("Skip", key=f"p3_drawer_skip_{annotation_id}", use_container_width=True):
+                _dismiss_repair_dialog()
+                st.rerun()
+        with confirm_col:
+            if st.button(
+                "Confirm",
+                key=f"p3_confirm_repair_{annotation_id}",
+                type="primary",
+                disabled=chosen is None,
+                use_container_width=True,
+            ):
+                new_matches = _confirm_repair(matches, annot, chosen, list(field_by_id.values()), visit_boost)
+                session.save_matches(new_matches)
+                st.session_state["matches"] = new_matches
+                invalidate_phases([4])
+                _dismiss_repair_dialog()
+                st.rerun()
+        _render_drawer_field_picker(match, annot, fields, visit_boost, cross_form_threshold)
+
+
+def _confirm_repair(
+    matches: list[MatchRecord],
     annot: AnnotationRecord,
-    field_by_id: dict[str, FieldRecord],
-) -> None:
-    """Left panel: annotation context card — simplified."""
+    chosen: FieldRecord,
+    fields: list[FieldRecord],
+    visit_boost: float,
+) -> list[MatchRecord]:
+    """Return a new match list with `annot` manually paired to `chosen`."""
+    new_rect = compute_target_rect(annot, chosen, fields)
+    predicted = _compute_predicted_confidence(annot, chosen, visit_boost)
+    paired = apply_manual_match(list(matches), annot.id, chosen.id, new_rect, chosen.page)
+    return [
+        m.model_copy(update={"confidence": predicted}) if m.annotation_id == annot.id else m
+        for m in paired
+    ]
+
+
+def _toggle_flag(key: str) -> None:
+    st.session_state[key] = not st.session_state.get(key, False)
+
+
+def _toggle_field_pick(annotation_id: str, field_id: str) -> None:
+    """Pick a field, or unpick it when it is already picked."""
+    sel = dict(st.session_state.get("_p3_drawer_selected", {}))
+    if sel.pop(annotation_id, None) != field_id:
+        sel[annotation_id] = field_id
+    st.session_state["_p3_drawer_selected"] = sel
+
+
+def _render_annotation_detail(annot: AnnotationRecord) -> None:
+    """Compact strip naming the annotation being re-paired."""
     with st.container(border=True, key="p3_annotation_detail"):
-        st.markdown('<div class="ui-label">Annotation</div>', unsafe_allow_html=True)
         st.markdown(f"**{annot.content}**")
-        st.caption(f"{annot.domain} in {annot.form_name}")
-        st.caption(f"{annot.form_name} · p.{annot.page}")
-        st.caption(annot.anchor_text or annot.content)
+        st.caption(f"{annot.domain} · {annot.form_name} · p.{annot.page}")
+        if annot.anchor_text and annot.anchor_text != annot.content:
+            st.caption(annot.anchor_text)
 
 
 def _render_field_row(
@@ -488,14 +570,8 @@ def _render_field_row(
     check = "Selected · " if is_selected else ""
     label = f"{check}[{label_txt}]\n**{f.label}**\n*{f.form_name} · p.{f.page}  → {score:.2f}*"
 
-    if st.button(label, key=btn_key, use_container_width=True):
-        sel = dict(st.session_state.get("_p3_drawer_selected", {}))
-        if is_selected:
-            sel.pop(annotation_id, None)
-        else:
-            sel[annotation_id] = f.id
-        st.session_state["_p3_drawer_selected"] = sel
-        st.rerun()
+    st.button(label, key=btn_key, use_container_width=True,
+              on_click=_toggle_field_pick, args=(annotation_id, f.id))
 
 
 def _render_drawer_field_picker(
@@ -505,7 +581,7 @@ def _render_drawer_field_picker(
     visit_boost: float,
     cross_form_threshold: float,
 ) -> str | None:
-    """Drawer field picker: top suggestions + browse by form. Returns chosen field_id or None."""
+    """Dialog field picker: top suggestions + browse by form. Returns chosen field_id or None."""
     chosen_field_id: str | None = st.session_state.get("_p3_drawer_selected", {}).get(m.annotation_id)
 
     # Score all fields
@@ -567,6 +643,7 @@ def _render_pair_preview(
     annot: AnnotationRecord,
     chosen: FieldRecord | None,
     field_by_id: dict[str, FieldRecord],
+    zoomed: bool,
 ) -> None:
     """Source page with the annotation boxed, beside the target page with its placement boxed.
 
@@ -580,87 +657,19 @@ def _render_pair_preview(
     else:
         target_page, target_rect = m.target_page, m.target_rect
     panes = (
-        ("Source", source_path, annot.page, annot.rect),
-        ("Target (picked field)" if chosen else "Target", target_path, target_page, target_rect),
+        ("Before · source", source_path, annot.page, annot.rect),
+        ("After · target", target_path, target_page, target_rect),
     )
     with st.container(key="pair_preview"):
         columns = st.columns(2)
     for col, (label, path, page, rect) in zip(columns, panes):
         with col:
             st.markdown(f'<div class="ui-label">{label} · p.{page or "—"}</div>', unsafe_allow_html=True)
-            png = render_page_with_box(path, page, rect) if path and page else None
+            png = (
+                render_page_with_box(path, page, rect, width_px=_PREVIEW_WIDTH_PX, zoom_to_box=zoomed)
+                if path and page else None
+            )
             if png:
                 st.image(png, use_container_width=True)
             else:
                 st.caption("No page to show.")
-
-
-def _render_drawer_panel(
-    m: MatchRecord,
-    annot: AnnotationRecord,
-    fields: list[FieldRecord],
-    field_by_id: dict[str, FieldRecord],
-    updated_matches: list[MatchRecord],
-    match_index: dict[str, int],
-    visit_boost: float,
-    cross_form_threshold: float = _DEFAULT_CROSS_FORM_THRESHOLD,
-) -> list[MatchRecord] | None:
-    """Render the right-column repair panel. Returns updated match list on Confirm, else None."""
-
-    def _close_drawer() -> None:
-        st.session_state["_p3_drawer_id"] = None
-        st.session_state.pop(f"p3_drawer_search_{m.annotation_id}", None)
-        sel = dict(st.session_state.get("_p3_drawer_selected", {}))
-        sel.pop(m.annotation_id, None)
-        st.session_state["_p3_drawer_selected"] = sel
-
-    with st.container(key="p3_drawer_header_wrap", horizontal=True):
-        st.subheader("Re-pair Field")
-        if st.button("Close panel", key="p3_drawer_close"):
-            _close_drawer()
-            st.rerun()
-
-    # ── Annotation context (simplified) ──
-    _render_annotation_detail(m, annot, field_by_id)
-
-    # chosen_field_id read from session state here so Confirm can be enabled/disabled
-    chosen_field_id: str | None = st.session_state.get("_p3_drawer_selected", {}).get(m.annotation_id)
-    _render_pair_preview(m, annot, field_by_id.get(chosen_field_id) if chosen_field_id else None, field_by_id)
-
-    # ── Skip / Confirm — immediately below annotation, before suggestions ──
-    with st.container(key="pair_actions"):
-        skip_col, confirm_col = st.columns([1, 1])
-    with skip_col:
-        if st.button("Skip", key=f"p3_drawer_skip_{m.annotation_id}", use_container_width=True):
-            _close_drawer()
-            st.rerun()
-    with confirm_col:
-        if st.button(
-            "Confirm",
-            key=f"p3_confirm_repair_{m.annotation_id}",
-            disabled=chosen_field_id is None,
-            use_container_width=True,
-        ):
-            chosen_field = field_by_id.get(chosen_field_id) if chosen_field_id else None
-            if chosen_field:
-                new_rect = compute_target_rect(annot, chosen_field, list(field_by_id.values()))
-                predicted = _compute_predicted_confidence(annot, chosen_field, visit_boost)
-                new_list = apply_manual_match(
-                    list(updated_matches),
-                    m.annotation_id,
-                    chosen_field.id,
-                    new_rect,
-                    chosen_field.page,
-                )
-                idx = match_index.get(m.annotation_id)
-                if idx is not None:
-                    new_list[idx] = new_list[idx].model_copy(update={"confidence": predicted})
-                _close_drawer()
-                return new_list
-
-    st.markdown("---")
-
-    # ── Scored field list (top suggestions + browse by form) ──
-    _render_drawer_field_picker(m, annot, fields, visit_boost, cross_form_threshold)
-
-    return None

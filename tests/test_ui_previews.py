@@ -89,3 +89,31 @@ def test_qc_summary_renders_nothing_without_report(monkeypatch):
     p4._render_qc_summary(None)
     st.columns.assert_not_called()
     st.download_button.assert_not_called()
+
+
+def test_render_page_with_box_zoom_crops_to_a_band_that_keeps_the_box():
+    rect = [100.0, 300.0, 300.0, 340.0]
+    full = render_page_with_box(FIXTURE, 1, rect, width_px=600)
+    band = render_page_with_box(FIXTURE, 1, rect, width_px=600, zoom_to_box=True)
+    assert fitz.Pixmap(band).height < fitz.Pixmap(full).height
+    assert _red_pixels(band) > 100
+
+
+def test_render_page_with_box_zoom_without_a_box_shows_the_full_page():
+    full = render_page_with_box(FIXTURE, 1, [0, 0, 0, 0])
+    assert render_page_with_box(FIXTURE, 1, [0, 0, 0, 0], zoom_to_box=True) == full
+    off_page = [9000, 9000, 9100, 9100]
+    assert render_page_with_box(FIXTURE, 1, off_page, zoom_to_box=True) == render_page_with_box(FIXTURE, 1, off_page)
+
+
+def test_render_page_with_box_zoom_follows_the_box_on_a_rotated_page(tmp_path):
+    doc = fitz.open(FIXTURE)
+    doc[0].set_rotation(90)
+    rotated = tmp_path / "rotated.pdf"
+    doc.save(rotated)
+    doc.close()
+    rect = [100.0, 700.0, 300.0, 740.0]
+    full = render_page_with_box(rotated, 1, rect, width_px=600)
+    band = render_page_with_box(rotated, 1, rect, width_px=600, zoom_to_box=True)
+    assert fitz.Pixmap(band).height < fitz.Pixmap(full).height
+    assert _red_pixels(band) > 100
