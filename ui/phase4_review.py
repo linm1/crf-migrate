@@ -4,13 +4,16 @@ import threading
 import time
 from pathlib import Path
 
-import fitz
 import streamlit as st
 
 from src.matcher import resolve_arrows
 from src.models import MatchRecord
 from src.writer import write_annotations
-from ui.components import render_page_navigator_windowed
+from ui.components import (
+    get_pdf_page_count,
+    render_page_navigator_windowed,
+    render_pdf_page_png,
+)
 from ui.loader import clear_loader, loader_html
 
 
@@ -168,9 +171,8 @@ def _render_pdf_preview(output_pdf_path: Path) -> None:
     st.markdown("---")
     st.subheader("Preview")
 
-    # Read page count once from the PDF
-    with fitz.open(str(output_pdf_path)) as doc:
-        page_count = doc.page_count
+    # Read page count from cached PDF metadata
+    page_count = get_pdf_page_count(output_pdf_path)
 
     # Initialize height default once
     if "p4_preview_height" not in st.session_state:
@@ -188,12 +190,6 @@ def _render_pdf_preview(output_pdf_path: Path) -> None:
     # Windowed page navigator — same component as Phase 1 / Phase 2
     page_num = render_page_navigator_windowed(page_count, key="p4_preview_nav")
 
-    page_idx = page_num - 1  # convert 1-indexed to 0-indexed
-    with fitz.open(str(output_pdf_path)) as source_doc:
-        page = source_doc[page_idx]
-        zoom = height / page.rect.height
-        mat = fitz.Matrix(zoom, zoom)
-        pix = page.get_pixmap(matrix=mat, alpha=False)
-        png_bytes = pix.tobytes("png")
-
-    st.image(png_bytes, use_container_width=True)
+    png_bytes = render_pdf_page_png(output_pdf_path, page_num, height)
+    if png_bytes:
+        st.image(png_bytes, use_container_width=True)

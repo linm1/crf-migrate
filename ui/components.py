@@ -1,5 +1,7 @@
 """Shared UI widgets and utility functions for CRF-Migrate."""
+import functools
 from html import escape
+import math
 from pathlib import Path
 
 import fitz  # PyMuPDF
@@ -403,15 +405,75 @@ def render_totals(title: str, first: str, value: int | str, second: str, total: 
 # PDF utilities
 # ---------------------------------------------------------------------------
 
+def _normalize_rect(rect: object) -> tuple[float, float, float, float] | tuple[()]:
+    """Convert rect to a hash-safe 4-tuple of finite floats, or () when invalid."""
+    if rect is None:
+        return ()
+    try:
+        items = list(rect)  # type: ignore[arg-type]
+    except TypeError:
+        return ()
+    if len(items) != 4:
+        return ()
+    try:
+        coords = tuple(float(v) for v in items)
+    except (TypeError, ValueError):
+        return ()
+    if not all(math.isfinite(v) for v in coords):
+        return ()
+    return coords  # type: ignore[return-value]
+
+
+@functools.lru_cache(maxsize=32)
+def _cached_page_dims_from_pdf(
+    path_str: str,
+    mtime_ns: int,
+    size: int,
+) -> dict[int, tuple[float, float]]:
+    doc = fitz.open(path_str)
+    try:
+        return {
+            i + 1: (page.rect.width, page.rect.height)
+            for i, page in enumerate(doc)
+        }
+    finally:
+        doc.close()
+
+
 def get_page_dims_from_pdf(pdf_path: Path) -> dict[int, tuple[float, float]]:
     """Return {page_num (1-indexed): (width, height)} for all pages."""
-    doc = fitz.open(str(pdf_path))
+    stat_res = Path(pdf_path).stat()
+    return dict(_cached_page_dims_from_pdf(str(pdf_path), stat_res.st_mtime_ns, stat_res.st_size))
+
+
+@functools.lru_cache(maxsize=64)
+def _cached_render_page_with_box(
+    path_str: str,
+    mtime_ns: int,
+    size: int,
+    page_num: int,
+    norm_rect: tuple[float, float, float, float] | tuple[()],
+    width_px: int,
+    zoom_to_box: bool,
+) -> bytes | None:
     try:
-        dims = {}
-        for i in range(doc.page_count):
-            page = doc[i]
-            dims[i + 1] = (page.rect.width, page.rect.height)
-        return dims
+        doc = fitz.open(path_str)
+    except (RuntimeError, OSError):  # missing or damaged PDF: show no preview, keep the drawer usable
+        return None
+    try:
+        if not 1 <= page_num <= doc.page_count:
+            return None
+        page = doc[page_num - 1]
+        clip = None
+        if len(norm_rect) == 4 and norm_rect[2] > norm_rect[0] and norm_rect[3] > norm_rect[1]:
+            red = (0.84, 0.1, 0.13)
+            box = fitz.Rect(norm_rect)
+            page.draw_rect(box, color=red, fill=red, width=2.5, fill_opacity=0.14)
+            if zoom_to_box:
+                clip = _band_around(page, box)
+        zoom = width_px / page.rect.width
+        pixmap = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, alpha=False)
+        return pixmap.tobytes("png")
     finally:
         doc.close()
 
@@ -429,24 +491,18 @@ def render_page_with_box(
     copy; the file is never saved.
     """
     try:
-        doc = fitz.open(str(pdf_path))
-    except (RuntimeError, OSError):  # missing or damaged PDF: show no preview, keep the drawer usable
+        stat_res = Path(pdf_path).stat()
+    except OSError:
         return None
-    try:
-        if not 1 <= page_num <= doc.page_count:
-            return None
-        page = doc[page_num - 1]
-        clip = None
-        if len(rect) == 4 and rect[2] > rect[0] and rect[3] > rect[1]:
-            red = (0.84, 0.1, 0.13)
-            page.draw_rect(fitz.Rect(rect), color=red, fill=red, width=2.5, fill_opacity=0.14)
-            if zoom_to_box:
-                clip = _band_around(page, fitz.Rect(rect))
-        zoom = width_px / page.rect.width
-        pixmap = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, alpha=False)
-        return pixmap.tobytes("png")
-    finally:
-        doc.close()
+    return _cached_render_page_with_box(
+        str(pdf_path),
+        stat_res.st_mtime_ns,
+        stat_res.st_size,
+        int(page_num),
+        _normalize_rect(rect),
+        int(width_px),
+        bool(zoom_to_box),
+    )
 
 
 def _band_around(page: fitz.Page, box: fitz.Rect) -> fitz.Rect | None:
@@ -461,13 +517,63 @@ def _band_around(page: fitz.Page, box: fitz.Rect) -> fitz.Rect | None:
     return fitz.Rect(page.rect.x0, top, page.rect.x1, top + height)
 
 
-def get_pdf_page_count(pdf_path: Path) -> int:
-    """Return total page count of a PDF."""
-    doc = fitz.open(str(pdf_path))
+@functools.lru_cache(maxsize=32)
+def _cached_render_pdf_page_png(
+    path_str: str,
+    mtime_ns: int,
+    size: int,
+    page_num: int,
+    target_height_px: int,
+) -> bytes | None:
+    try:
+        doc = fitz.open(path_str)
+    except (RuntimeError, OSError):
+        return None
+    try:
+        if not 1 <= page_num <= doc.page_count:
+            return None
+        page = doc[page_num - 1]
+        if page.rect.height <= 0 or target_height_px <= 0:
+            return None
+        zoom = target_height_px / page.rect.height
+        pixmap = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+        return pixmap.tobytes("png")
+    finally:
+        doc.close()
+
+
+def render_pdf_page_png(
+    pdf_path: Path,
+    page_num: int,
+    target_height_px: int,
+) -> bytes | None:
+    """PNG of one 1-indexed page scaled to `target_height_px`, or None if unreadable/OOB."""
+    try:
+        stat_res = Path(pdf_path).stat()
+    except OSError:
+        return None
+    return _cached_render_pdf_page_png(
+        str(pdf_path),
+        stat_res.st_mtime_ns,
+        stat_res.st_size,
+        int(page_num),
+        int(target_height_px),
+    )
+
+
+@functools.lru_cache(maxsize=32)
+def _cached_pdf_page_count(path_str: str, mtime_ns: int, size: int) -> int:
+    doc = fitz.open(path_str)
     try:
         return doc.page_count
     finally:
         doc.close()
+
+
+def get_pdf_page_count(pdf_path: Path) -> int:
+    """Return total page count of a PDF."""
+    stat_res = Path(pdf_path).stat()
+    return _cached_pdf_page_count(str(pdf_path), stat_res.st_mtime_ns, stat_res.st_size)
 
 
 # ---------------------------------------------------------------------------

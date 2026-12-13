@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import csv
 import html
 import re
 import tempfile
@@ -10,7 +11,6 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import fitz
-import pandas as pd
 from hypothesis import assume, example, given, settings, strategies as st
 import pytest
 
@@ -76,7 +76,7 @@ _UNIT_FLOAT_ST = st.floats(
     min_value=0.0, max_value=1.0, allow_nan=False, allow_infinity=False
 )
 
-# CSV text without standalone CR/CRLF line-ending normalization ambiguity in pandas
+# CSV text without standalone CR or NUL line-ending ambiguity
 _CSV_TEXT_ST = st.text(
     alphabet=st.characters(
         exclude_categories=("Cs",),
@@ -655,10 +655,16 @@ def test_prop_csv_partial_never_deletes_and_migrates_legacy_statuses(
         # Legacy status migration on full MatchRecord CSV
         m_full = td_path / "m_full.csv"
         export_matches_csv(matches, m_full)
-        df = pd.read_csv(m_full, encoding="utf-8", dtype=str)
-        df.loc[0, "status"] = legacy_status
+        with open(m_full, "r", encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            fieldnames = list(reader.fieldnames or [])
+            rows = list(reader)
+        rows[0]["status"] = legacy_status
         m_legacy = td_path / "m_legacy.csv"
-        df.to_csv(m_legacy, index=False, encoding="utf-8")
+        with open(m_legacy, "w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
         migrated, _ = import_matches_csv(m_legacy, matches)
         expected = "re-pairing" if legacy_status == "rejected" else "approved"
         assert migrated[0].status == expected

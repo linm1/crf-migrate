@@ -232,10 +232,18 @@ def test_t2_08_csv_round_trip(tmp_path):
     export_fields_csv(original, csv_path)
 
     # Simulate editing: change first record's label
-    import pandas as pd
-    df = pd.read_csv(csv_path, dtype=str).fillna("")
-    df.loc[df["id"] == "aaa-111", "label"] = "SUBJECT ID (edited)"
-    df.to_csv(csv_path, index=False)
+    import csv
+    with open(csv_path, "r", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        fieldnames = list(reader.fieldnames or [])
+        rows = list(reader)
+    for row in rows:
+        if row["id"] == "aaa-111":
+            row["label"] = "SUBJECT ID (edited)"
+    with open(csv_path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
 
     updated, flagged = import_fields_csv(csv_path, original)
 

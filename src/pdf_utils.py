@@ -58,6 +58,58 @@ def build_form_clusters_from_toc(
     return result
 
 
+# (min-x0-filtered, exclude-filtered) label candidates as (rect, stripped text).
+PreparedLabels = list[tuple[list[float], str]]
+
+
+def prepare_label_candidates(
+    text_blocks: list[TextBlock],
+    left_column_tolerance_px: float,
+    exclude_patterns: list[re.Pattern[str]] | None = None,
+) -> PreparedLabels:
+    """Do the marker-independent part of find_nearest_label once per page."""
+    if not text_blocks:
+        return []
+    left_threshold = min(b["rect"][0] for b in text_blocks) + left_column_tolerance_px
+
+    prepared: PreparedLabels = []
+    for block in text_blocks:
+        if block["rect"][0] > left_threshold:
+            continue
+        text = block["text"].strip()
+        if not text:
+            continue
+        if exclude_patterns and any(p.search(text) for p in exclude_patterns):
+            continue
+        prepared.append((block["rect"], text))
+    return prepared
+
+
+def find_nearest_label_prepared(
+    marker_rect: list[float],
+    prepared: PreparedLabels,
+    max_vert_distance_px: float | None = None,
+) -> tuple[str, list[float] | None]:
+    """Distance ranking half of find_nearest_label over prepared candidates."""
+    _, y0, _, y1 = marker_rect
+
+    candidates: list[tuple[float, float, str, list[float]]] = []
+    for rect, text in prepared:
+        block_y0, block_y1 = rect[1], rect[3]
+        vert_dist = max(0.0, max(y0, block_y0) - min(y1, block_y1))
+        if max_vert_distance_px is not None and vert_dist > max_vert_distance_px:
+            continue
+        center_dist = abs((block_y0 + block_y1) / 2.0 - y0)
+        candidates.append((vert_dist, center_dist, text, rect))
+
+    if not candidates:
+        return "", None
+
+    candidates.sort(key=lambda t: (t[0], t[1]))
+    _, _, text, rect = candidates[0]
+    return text, list(rect)
+
+
 def find_nearest_label(
     marker_rect: list[float],
     text_blocks: list[TextBlock],
@@ -95,38 +147,8 @@ def find_nearest_label(
         (text, rect) where text is the label string and rect is its [x0,y0,x1,y1]
         bounding box. Both are ("", None) when no candidate is found.
     """
-    if not text_blocks:
-        return "", None
-
-    x0, y0, x1, y1 = marker_rect
-
-    min_x0 = min(b["rect"][0] for b in text_blocks)
-    left_threshold = min_x0 + left_column_tolerance_px
-
-    candidates: list[tuple[float, float, TextBlock]] = []
-    for block in text_blocks:
-        if block["rect"][0] > left_threshold:
-            continue
-        text = block["text"].strip()
-        if not text:
-            continue
-        if exclude_patterns and any(p.search(text) for p in exclude_patterns):
-            continue
-        block_y0 = block["rect"][1]
-        block_y1 = block["rect"][3]
-        vert_dist = max(0.0, max(y0, block_y0) - min(y1, block_y1))
-        if max_vert_distance_px is not None and vert_dist > max_vert_distance_px:
-            continue
-        block_cy = (block_y0 + block_y1) / 2.0
-        center_dist = abs(block_cy - y0)
-        candidates.append((vert_dist, center_dist, block))
-
-    if not candidates:
-        return "", None
-
-    candidates.sort(key=lambda t: (t[0], t[1]))
-    best = candidates[0][2]
-    return best["text"].strip(), list(best["rect"])
+    prepared = prepare_label_candidates(text_blocks, left_column_tolerance_px, exclude_patterns)
+    return find_nearest_label_prepared(marker_rect, prepared, max_vert_distance_px)
 
 
 def make_clean_page(page: fitz.Page) -> tuple[fitz.Document, fitz.Page]:
@@ -144,9 +166,27 @@ def make_clean_page(page: fitz.Page) -> tuple[fitz.Document, fitz.Page]:
     temp_doc = fitz.open()
     temp_doc.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
     clean_page = temp_doc[0]
-    for annot in list(clean_page.annots()):
-        clean_page.delete_annot(annot)
+    strip_annotations(clean_page)
     return temp_doc, clean_page
+
+
+def strip_annotations(page: fitz.Page) -> None:
+    """Delete every annotation from an in-memory page that will never be saved."""
+    for annot in list(page.annots()):
+        page.delete_annot(annot)
+
+
+def open_clean_copy(pdf_path: Path) -> fitz.Document:
+    """Open a second, throwaway copy of the PDF for strip_annotations().
+
+    The layer config is dropped so hidden layers extract as they do in
+    make_clean_page's insert_pdf copy, which does not carry it over.
+    """
+    doc = fitz.open(str(pdf_path))
+    # Not doc.get_ocgs(): that loads the layer config, and removing it afterwards is too late.
+    if doc.is_pdf and doc.xref_get_key(doc.pdf_catalog(), "OCProperties")[0] != "null":
+        doc.xref_set_key(doc.pdf_catalog(), "OCProperties", "null")
+    return doc
 
 
 def get_annotation_rects(
@@ -235,7 +275,7 @@ def get_text_blocks(
                     if not text:
                         continue
                     bbox = list(span.get("bbox", [0.0, 0.0, 0.0, 0.0]))
-                    if annot_rects is not None and span_inside_annotation(bbox, annot_rects):
+                    if annot_rects and span_inside_annotation(bbox, annot_rects):
                         continue
                     flags = span.get("flags", 0)
                     font_name = span.get("font", "")

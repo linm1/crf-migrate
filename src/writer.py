@@ -16,6 +16,8 @@ from src.models import AnnotationRecord, ArrowMatch, ArrowRecord, MatchRecord
 from src.profile_models import Profile
 
 _FALLBACK_FILL: tuple[float, float, float] = (0.75, 1.0, 1.0)  # cyan
+_AP_BORDER_RG_RE = re.compile(rb"[\d.][\d. ]* RG\b")
+_HELV_TOKEN_RE = re.compile(rb"/Helv\b")
 
 # ---------------------------------------------------------------------------
 # Font name normalisation — map arbitrary source font names to Base-14
@@ -169,6 +171,8 @@ def write_annotations(
     skipped_ids: list[str] = []
     invalid_rect_ids: list[str] = []
     placed_rects: dict[str, list[float]] = {}
+    page_cache: dict[int, fitz.Page] = {}  # every page written to, keyed by 0-based index
+    font_cache: dict[tuple[int, str], int] = {}
 
     for match in matches:
         if match.status == "approved":
@@ -184,19 +188,20 @@ def write_annotations(
                 skipped_ids.append(match.annotation_id)
                 invalid_rect_ids.append(match.annotation_id)
                 continue
-            page = doc[page_index]
-            _write_single_annotation(page, match.target_rect, annot, profile, doc)
+            page = _cached_page(doc, page_index, page_cache)
+            _write_single_annotation(page, match.target_rect, annot, profile, doc, font_cache)
             written_ids.append(match.annotation_id)
             placed_rects[match.annotation_id] = match.target_rect
         else:
             skipped_ids.append(match.annotation_id)
 
     arrow_report = _write_arrows(
-        doc, arrows or [], arrow_matches or [], annot_by_id, placed_rects, profile
+        doc, arrows or [], arrow_matches or [], annot_by_id, placed_rects, profile, page_cache
     )
 
-    for page in doc:
-        for annot in page.annots():
+    # Only pages this call wrote to; untouched pages keep whatever the target had.
+    for page_index in sorted(page_cache):
+        for annot in page_cache[page_index].annots():
             if doc.xref_get_key(annot.xref, "CL")[0] != "null":
                 raise RuntimeError(f"annotation xref {annot.xref} still has /CL after stripping")
 
@@ -206,6 +211,16 @@ def write_annotations(
     report = build_qc_report(matches, written_ids, skipped_ids, invalid_rect_ids)
     report.update(arrow_report)
     return report
+
+
+def _cached_page(
+    doc: fitz.Document, page_index: int, page_cache: dict[int, fitz.Page]
+) -> fitz.Page:
+    """Return doc[page_index], loading each page at most once."""
+    page = page_cache.get(page_index)
+    if page is None:
+        page = page_cache[page_index] = doc[page_index]
+    return page
 
 
 def build_qc_report(
@@ -244,6 +259,7 @@ def _apply_font_style(
     fontsize: float,
     pdf_font_name: str,
     text_color: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    font_cache: dict[tuple[int, str], int] | None = None,
 ) -> None:
     """Patch a FreeText annotation to use a specific Base-14 font variant.
 
@@ -255,8 +271,14 @@ def _apply_font_style(
 
     Must be called AFTER a.update() — update() overwrites /DA.
     """
-    page.insert_font(fontname=pdf_font_name)
-    font_xref = next(f[0] for f in page.get_fonts() if f[4] == pdf_font_name)
+    cache_key = (page.number, pdf_font_name)
+    font_xref = font_cache.get(cache_key) if font_cache is not None else None
+    if font_xref is None:
+        font_xref = page.insert_font(fontname=pdf_font_name)
+        if not isinstance(font_xref, int) or font_xref <= 0:
+            font_xref = next(f[0] for f in page.get_fonts() if f[4] == pdf_font_name)
+        if font_cache is not None:
+            font_cache[cache_key] = font_xref
 
     r, g, b = text_color
     da_str = f"{r} {g} {b} rg /{pdf_font_name} {fontsize} Tf"
@@ -264,7 +286,7 @@ def _apply_font_style(
 
     n_num = int(doc.xref_get_key(annot.xref, "AP/N")[1].split()[0])
     stream = doc.xref_stream(n_num)
-    patched = re.sub(rb"/Helv\b", f"/{pdf_font_name}".encode(), stream)
+    patched = _HELV_TOKEN_RE.sub(f"/{pdf_font_name}".encode(), stream)
     doc.update_stream(n_num, patched)
 
     doc.xref_set_key(n_num, f"Resources/Font/{pdf_font_name}", f"{font_xref} 0 R")
@@ -299,7 +321,7 @@ def _patch_ap_border_color(
         return s if s else "0"
 
     replacement = f"{_fmt(r)} {_fmt(g)} {_fmt(b)} RG".encode()
-    patched = re.sub(rb"[\d.][\d. ]* RG\b", replacement, stream, count=1)
+    patched = _AP_BORDER_RG_RE.sub(replacement, stream, count=1)
     doc.update_stream(n_num, patched)
 
 
@@ -424,6 +446,7 @@ def _write_single_annotation(
     annot: AnnotationRecord,
     profile: Profile,
     doc: fitz.Document,
+    font_cache: dict[tuple[int, str], int] | None = None,
 ) -> None:
     """Add a FreeText annotation to the given page at target_rect.
 
@@ -461,7 +484,7 @@ def _write_single_annotation(
     a.update(fill_color=fill, text_color=text_color)
     _patch_ap_border_color(doc, a, border_color)
     if pdf_name != "Helvetica":
-        _apply_font_style(doc, page, a, fontsize, pdf_name, text_color)
+        _apply_font_style(doc, page, a, fontsize, pdf_name, text_color, font_cache)
     _strip_cl(doc, a)
     _write_rc_ds(doc, a, annot.content, display_family, fontsize, text_color, is_bold, is_italic)
 
@@ -595,6 +618,7 @@ def _write_arrows(
     annot_by_id: dict[str, AnnotationRecord],
     placed_rects: dict[str, list[float]],
     profile: Profile,
+    page_cache: dict[int, fitz.Page] | None = None,
 ) -> dict:
     """Write all resolved arrows as Line annotations. Returns additive QC keys.
 
@@ -625,6 +649,8 @@ def _write_arrows(
             was_written, reason = False, _ARROW_SKIP_WRITE_ERROR
 
         if was_written:
+            if page_cache is not None:
+                _cached_page(doc, arrow_match.target_page - 1, page_cache)
             written += 1
             written_ids.add(arrow_match.arrow_id)
         else:

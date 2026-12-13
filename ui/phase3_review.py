@@ -1,6 +1,7 @@
 """Phase 3: Match review UI."""
 from __future__ import annotations
 
+import heapq
 import html as _html
 import threading
 import time
@@ -495,7 +496,7 @@ def _render_repair_dialog(annotation_id: str) -> None:
                 disabled=chosen is None,
                 use_container_width=True,
             ):
-                new_matches = _confirm_repair(matches, annot, chosen, list(field_by_id.values()), visit_boost)
+                new_matches = _confirm_repair(matches, annot, chosen, fields, visit_boost)
                 session.save_matches(new_matches)
                 st.session_state["matches"] = new_matches
                 invalidate_phases([4])
@@ -582,16 +583,27 @@ def _render_drawer_field_picker(
     """Dialog field picker: top suggestions + browse by form. Returns chosen field_id or None."""
     chosen_field_id: str | None = st.session_state.get("_p3_drawer_selected", {}).get(m.annotation_id)
 
-    # Score all fields
-    scored: list[tuple[float, FieldRecord]] = sorted(
-        ((_compute_predicted_confidence(annot, f, visit_boost), f) for f in fields),
-        key=lambda x: -x[0],
+    # Score all fields, deduplicating by (label.lower(), visit.lower())
+    score_cache: dict[tuple[str, str], float] = {}
+    score_by_id: dict[str, float] = {}
+    for f in fields:
+        cache_key = (f.label.lower(), f.visit.lower())
+        score = score_cache.get(cache_key)
+        if score is None:
+            score = _compute_predicted_confidence(annot, f, visit_boost)
+            score_cache[cache_key] = score
+        score_by_id[f.id] = score
+
+    top_items = heapq.nlargest(
+        3,
+        enumerate(fields),
+        key=lambda item: (score_by_id[item[1].id], -item[0]),
     )
 
     # Top suggestions
     st.subheader("Top Suggestions")
-    for score, f in scored[:3]:
-        _render_field_row(m.annotation_id, score, f, chosen_field_id, section="top")
+    for _, f in top_items:
+        _render_field_row(m.annotation_id, score_by_id[f.id], f, chosen_field_id, section="top")
 
     st.markdown("---")
 
@@ -612,7 +624,9 @@ def _render_drawer_field_picker(
     )
 
     form_fields = [f for f in fields if f.form_name == selected_form]
-    pages = sorted({f.page for f in form_fields})
+    fields_by_page: dict[int, list[FieldRecord]] = {}
+    for f in form_fields:
+        fields_by_page.setdefault(f.page, []).append(f)
 
     # Search / filter by field label
     search_text = st.text_input(
@@ -621,17 +635,23 @@ def _render_drawer_field_picker(
         key=f"p3_drawer_search_{m.annotation_id}",
         label_visibility="collapsed",
     )
+    search_lower = (search_text or "").lower()
 
-    for page_num in pages:
-        page_fields = [f for f in form_fields if f.page == page_num]
-        if search_text:
-            page_fields = [f for f in page_fields if search_text.lower() in f.label.lower()]
+    for page_num in sorted(fields_by_page):
+        page_fields = fields_by_page[page_num]
+        if search_lower:
+            page_fields = [f for f in page_fields if search_lower in f.label.lower()]
         if not page_fields:
             continue
         with st.expander(f"Page {page_num}  ·  {len(page_fields)} fields", expanded=False):
             for f in page_fields:
-                score = _compute_predicted_confidence(annot, f, visit_boost)
-                _render_field_row(m.annotation_id, score, f, chosen_field_id, section=f"browse_p{page_num}")
+                _render_field_row(
+                    m.annotation_id,
+                    score_by_id[f.id],
+                    f,
+                    chosen_field_id,
+                    section=f"browse_p{page_num}",
+                )
 
     return chosen_field_id
 

@@ -7,8 +7,7 @@ from pathlib import Path
 import streamlit as st
 
 from src.csv_handler import export_annotations_csv, import_annotations_csv
-from src.extractor import extract_annotations, extract_arrows
-from src.field_parser import extract_fields
+from src.extractor import extract_source_pdf
 from src.models import AnnotationRecord, FieldRecord
 from ui.components import (
     render_breakdown,
@@ -146,11 +145,12 @@ def _render_upload_card(session, profile, rule_engine) -> None:
 
             def _work() -> None:
                 try:
-                    _result["records"] = extract_annotations(source_pdf_path, profile, rule_engine)
-                    _result["fields"] = extract_fields(source_pdf_path, profile, rule_engine)
-                    _result["arrows"], _result["arrow_qc_issues"] = extract_arrows(
-                        source_pdf_path, _result["records"], profile
-                    )
+                    (
+                        _result["records"],
+                        _result["fields"],
+                        _result["arrows"],
+                        _result["arrow_qc_issues"],
+                    ) = extract_source_pdf(source_pdf_path, profile, rule_engine)
                 except Exception as exc:
                     _result["error"] = exc
 

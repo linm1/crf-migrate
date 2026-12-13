@@ -1,22 +1,97 @@
 """CSV import/export for CRF-Migrate record types."""
+from __future__ import annotations
+
 import copy
+import csv
 import json
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-
-import pandas as pd
+from typing import TypeVar
 
 from src.models import AnnotationRecord, FieldRecord, MatchRecord
 
+_T = TypeVar("_T", AnnotationRecord, FieldRecord)
 
-# Columns that hold JSON-serialized nested structures
-_JSON_COLUMNS = {"rect", "style", "anchor_rect"}
+_ANNOTATION_FIELDS = list(AnnotationRecord.model_fields)
+_FIELD_FIELDS = list(FieldRecord.model_fields)
+_MATCH_FIELDS = list(MatchRecord.model_fields)
 
+
+def _write_csv(path: Path, fieldnames: list[str], rows: list[dict]) -> None:
+    """Write rows to a UTF-8 CSV file with explicit header fieldnames."""
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _read_csv_rows(path: Path) -> list[dict[str, str]]:
+    """Read a UTF-8 (or UTF-8-BOM from Excel) CSV file into dicts, coercing missing/None cell values to ''."""
+    with open(path, "r", encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        return [
+            {k: ("" if v is None else v) for k, v in row.items() if k is not None}
+            for row in reader
+        ]
+
+
+def _parse_page_or_default(value: object, default: int = 1) -> int:
+    """Parse a CSV page cell via int(float(...)), falling back to default."""
+    try:
+        return int(float(value))  # type: ignore[arg-type]
+    except (ValueError, TypeError):
+        return default
+
+
+def _import_id_keyed_csv(
+    path: Path,
+    existing: list[_T],
+    model_cls: type[_T],
+    unflatten_fn: Callable[[dict[str, str]], dict],
+) -> tuple[list[_T], list[str]]:
+    """Shared import loop for id-keyed records (AnnotationRecord / FieldRecord)."""
+    csv_ids: set[str] = set()
+    id_to_row: dict[str, dict] = {}
+    new_rows: list[dict] = []
+
+    for raw_row in _read_csv_rows(path):
+        row_dict = unflatten_fn(raw_row)
+        row_id = str(row_dict.get("id", "")).strip()
+        if row_id:
+            csv_ids.add(row_id)
+            id_to_row[row_id] = row_dict
+        else:
+            new_rows.append(row_dict)
+
+    # Build updated records from existing (preserving order)
+    updated: list[_T] = []
+    for record in existing:
+        if record.id in id_to_row:
+            updated.append(model_cls.model_validate(id_to_row[record.id]))
+        else:
+            # Missing from CSV -- keep in updated but flag for deletion confirmation
+            updated.append(record)
+
+    # Add new records
+    for row_dict in new_rows:
+        new_row = copy.deepcopy(row_dict)
+        new_row["id"] = str(uuid.uuid4())
+        if "page" in new_row:
+            new_row["page"] = _parse_page_or_default(new_row["page"], default=1)
+        updated.append(model_cls.model_validate(new_row))
+
+    flagged = [r.id for r in existing if r.id not in csv_ids]
+    return updated, flagged
+
+
+# ---------------------------------------------------------------------------
+# AnnotationRecord CSV support
+# ---------------------------------------------------------------------------
 
 def _flatten_record(record: AnnotationRecord) -> dict:
     """Convert AnnotationRecord to a flat dict suitable for CSV export."""
     data = record.model_dump()
-    # Serialize nested objects to JSON strings for CSV compatibility
     data["rect"] = json.dumps(data["rect"])
     data["style"] = json.dumps(data["style"])
     data["anchor_rect"] = json.dumps(data["anchor_rect"])
@@ -25,27 +100,21 @@ def _flatten_record(record: AnnotationRecord) -> dict:
 
 def _unflatten_row(row: dict) -> dict:
     """Convert a flat CSV row back to a dict for AnnotationRecord.model_validate."""
-    result = dict(row)
-    # Deserialize JSON strings back to Python objects
+    result = {k: ("" if v is None else v) for k, v in row.items()}
     if "rect" in result and isinstance(result["rect"], str):
         result["rect"] = json.loads(result["rect"])
     if "style" in result and isinstance(result["style"], str):
         result["style"] = json.loads(result["style"])
     if "anchor_rect" in result and isinstance(result["anchor_rect"], str):
-        parsed = json.loads(result["anchor_rect"]) if result["anchor_rect"] else None
-        result["anchor_rect"] = parsed
-    # Convert NaN to empty string for optional string fields
-    for key in ("anchor_text", "form_name", "visit", "matched_rule", "domain"):
-        if key in result and (result[key] != result[key]):  # NaN check
-            result[key] = ""
+        result["anchor_rect"] = json.loads(result["anchor_rect"]) if result["anchor_rect"] else None
+    if result.get("rotation") == "":
+        result.pop("rotation", None)
     return result
 
 
 def export_annotations_csv(records: list[AnnotationRecord], path: Path) -> None:
     """Export a list of AnnotationRecord to a CSV file at path."""
-    rows = [_flatten_record(r) for r in records]
-    df = pd.DataFrame(rows)
-    df.to_csv(path, index=False, encoding="utf-8")
+    _write_csv(path, _ANNOTATION_FIELDS, [_flatten_record(r) for r in records])
 
 
 def import_annotations_csv(
@@ -61,51 +130,8 @@ def import_annotations_csv(
 
     Returns:
         (updated_records, flagged_deletion_ids)
-        updated_records includes all originals (with modifications applied) plus
-        new rows. flagged_deletion_ids are IDs of existing records missing from
-        the CSV.
     """
-    df = pd.read_csv(path, encoding="utf-8", dtype=str, keep_default_na=False)
-    df = df.fillna("")
-
-    csv_ids: set[str] = set()
-    id_to_row: dict[str, dict] = {}
-    new_rows: list[dict] = []
-
-    for _, row in df.iterrows():
-        row_dict = _unflatten_row(row.to_dict())
-        row_id = str(row_dict.get("id", "")).strip()
-        if row_id:
-            csv_ids.add(row_id)
-            id_to_row[row_id] = row_dict
-        else:
-            new_rows.append(row_dict)
-
-    # Build updated records from existing (preserving order)
-    updated: list[AnnotationRecord] = []
-    for record in existing:
-        if record.id in id_to_row:
-            updated.append(AnnotationRecord.model_validate(id_to_row[record.id]))
-        else:
-            # Missing from CSV -- keep in updated but flag for deletion confirmation
-            updated.append(record)
-
-    # Add new records
-    for row_dict in new_rows:
-        row_dict = copy.deepcopy(row_dict)
-        row_dict["id"] = str(uuid.uuid4())
-        # Ensure page is int
-        if "page" in row_dict:
-            try:
-                row_dict["page"] = int(float(row_dict["page"]))
-            except (ValueError, TypeError):
-                row_dict["page"] = 1
-        updated.append(AnnotationRecord.model_validate(row_dict))
-
-    # Compute flagged IDs (existing records not present in CSV)
-    flagged = [r.id for r in existing if r.id not in csv_ids]
-
-    return updated, flagged
+    return _import_id_keyed_csv(path, existing, AnnotationRecord, _unflatten_row)
 
 
 # ---------------------------------------------------------------------------
@@ -121,20 +147,18 @@ def _flatten_field_record(record: FieldRecord) -> dict:
 
 def _unflatten_field_row(row: dict) -> dict:
     """Convert a flat CSV row back to a dict for FieldRecord.model_validate."""
-    result = dict(row)
+    result = {k: ("" if v is None else v) for k, v in row.items()}
     if "rect" in result and isinstance(result["rect"], str):
         result["rect"] = json.loads(result["rect"])
-    for key in ("form_name", "visit"):
-        if key in result and (result[key] != result[key]):  # NaN check
-            result[key] = ""
+    for key in ("page_width", "page_height"):
+        if result.get(key) == "":
+            result.pop(key, None)
     return result
 
 
 def export_fields_csv(records: list[FieldRecord], path: Path) -> None:
     """Export a list of FieldRecord to a CSV file at path."""
-    rows = [_flatten_field_record(r) for r in records]
-    df = pd.DataFrame(rows)
-    df.to_csv(path, index=False, encoding="utf-8")
+    _write_csv(path, _FIELD_FIELDS, [_flatten_field_record(r) for r in records])
 
 
 def import_fields_csv(
@@ -151,41 +175,7 @@ def import_fields_csv(
     Returns:
         (updated_records, flagged_deletion_ids)
     """
-    df = pd.read_csv(path, encoding="utf-8", dtype=str, keep_default_na=False)
-    df = df.fillna("")
-
-    csv_ids: set[str] = set()
-    id_to_row: dict[str, dict] = {}
-    new_rows: list[dict] = []
-
-    for _, row in df.iterrows():
-        row_dict = _unflatten_field_row(row.to_dict())
-        row_id = str(row_dict.get("id", "")).strip()
-        if row_id:
-            csv_ids.add(row_id)
-            id_to_row[row_id] = row_dict
-        else:
-            new_rows.append(row_dict)
-
-    updated: list[FieldRecord] = []
-    for record in existing:
-        if record.id in id_to_row:
-            updated.append(FieldRecord.model_validate(id_to_row[record.id]))
-        else:
-            updated.append(record)
-
-    for row_dict in new_rows:
-        row_dict = copy.deepcopy(row_dict)
-        row_dict["id"] = str(uuid.uuid4())
-        if "page" in row_dict:
-            try:
-                row_dict["page"] = int(float(row_dict["page"]))
-            except (ValueError, TypeError):
-                row_dict["page"] = 1
-        updated.append(FieldRecord.model_validate(row_dict))
-
-    flagged = [r.id for r in existing if r.id not in csv_ids]
-    return updated, flagged
+    return _import_id_keyed_csv(path, existing, FieldRecord, _unflatten_field_row)
 
 
 # ---------------------------------------------------------------------------
@@ -202,8 +192,7 @@ def _flatten_match_record(record: MatchRecord) -> dict:
 
 def export_matches_csv(records: list[MatchRecord], path: Path) -> None:
     """Export a list of MatchRecord to a CSV file at path."""
-    rows = [_flatten_match_record(r) for r in records]
-    pd.DataFrame(rows).to_csv(path, index=False, encoding="utf-8")
+    _write_csv(path, _MATCH_FIELDS, [_flatten_match_record(r) for r in records])
 
 
 def import_matches_csv(
@@ -215,32 +204,29 @@ def import_matches_csv(
         (updated_records, flagged_annotation_ids)
         flagged_annotation_ids are IDs of existing records missing from the CSV.
     """
-    df = pd.read_csv(path, encoding="utf-8", dtype=str, keep_default_na=False).fillna("")
     id_to_row: dict[str, dict] = {}
-    for _, row in df.iterrows():
-        row_dict = row.to_dict()
+    for raw_row in _read_csv_rows(path):
+        row_dict: dict = dict(raw_row)
         if "target_rect" in row_dict and isinstance(row_dict["target_rect"], str):
             row_dict["target_rect"] = json.loads(row_dict["target_rect"])
         fid = str(row_dict.get("field_id", "")).strip()
         row_dict["field_id"] = None if fid == "" else fid
         row_dict["confidence"] = float(row_dict.get("confidence", 0.0))
-        for key in ("user_notes", "status", "match_type"):
-            if key in row_dict and (row_dict[key] != row_dict[key]):  # NaN check
-                row_dict[key] = ""
         # Migrate legacy status values from old CSVs
-        _status = row_dict.get("status", "")
-        if _status == "rejected":
+        status_val = row_dict.get("status", "")
+        if status_val == "rejected":
             row_dict["status"] = "re-pairing"
-        elif _status == "modified":
+        elif status_val == "modified":
             row_dict["status"] = "approved"
         annot_id = str(row_dict.get("annotation_id", "")).strip()
         if annot_id:
             id_to_row[annot_id] = row_dict
-    updated = []
-    for record in existing:
-        if record.annotation_id in id_to_row:
-            updated.append(MatchRecord.model_validate(id_to_row[record.annotation_id]))
-        else:
-            updated.append(record)
+
+    updated = [
+        MatchRecord.model_validate(id_to_row[record.annotation_id])
+        if record.annotation_id in id_to_row
+        else record
+        for record in existing
+    ]
     flagged = [r.annotation_id for r in existing if r.annotation_id not in id_to_row]
     return updated, flagged

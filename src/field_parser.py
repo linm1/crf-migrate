@@ -13,7 +13,12 @@ from pathlib import Path
 import fitz  # PyMuPDF
 
 from src.models import FieldRecord
-from src.pdf_utils import find_nearest_label, get_annotation_rects, get_text_blocks
+from src.pdf_utils import (
+    find_nearest_label_prepared,
+    get_annotation_rects,
+    get_text_blocks,
+    prepare_label_candidates,
+)
 from src.profile_models import Profile
 from src.rule_engine import RuleEngine, TextBlock
 
@@ -96,6 +101,7 @@ def _process_page(
     page_num: int,
     profile: Profile,
     rule_engine: RuleEngine,
+    ft_annot_rects: list[fitz.Rect] | None = None,
 ) -> list[FieldRecord]:
     """Extract fields from a single page using a two-pass spatial algorithm.
 
@@ -118,7 +124,10 @@ def _process_page(
       blocks before fields are extracted, which was fragile and susceptible
       to cross-page contamination and font/bold heuristic failures.
     """
-    text_blocks = _get_text_blocks(page)
+    text_blocks = (
+        _get_text_blocks(page) if ft_annot_rects is None
+        else get_text_blocks(page, annot_rects=ft_annot_rects)
+    )
 
     # Extract page dimensions for field bounds tracking
     page_w = page.rect.width
@@ -254,14 +263,11 @@ def _resolve_marker_labels(
     fallback is the marker block's own text (graceful degradation).
     """
     records: list[FieldRecord] = []
+    prepared = prepare_label_candidates(non_marker_blocks, left_col_tolerance, exclude_patterns)
     for block, field_type in marker_blocks:
         marker_text = block["text"].strip()
-        label, label_rect = find_nearest_label(
-            marker_rect=block["rect"],
-            text_blocks=non_marker_blocks,
-            left_column_tolerance_px=left_col_tolerance,
-            exclude_patterns=exclude_patterns,
-            max_vert_distance_px=_MAX_LABEL_VERT_PX,
+        label, label_rect = find_nearest_label_prepared(
+            block["rect"], prepared, max_vert_distance_px=_MAX_LABEL_VERT_PX
         )
         if field_type == "text_field" and _text_field_has_inline_label(marker_text):
             # Inline prompt+marker spans should keep their own text when the
