@@ -19,7 +19,7 @@ It runs on your own computer as a local web app. Your PDFs stay on your machine.
 - **Adapts to your CRF style through profiles.** Rules for sorting annotations, finding form names and visits, matching thresholds and output style all live in a profile, which you edit in the app. No code changes are needed.
 - **Lets you edit in bulk.** Phases 1, 2 and 3 can export their records to CSV and import them back after you edit them in Excel.
 - **Keeps each study separate.** Every workspace keeps its own files, and you can switch, rename or delete workspaces from the sidebar.
-- **Has light and dark themes.**
+- **Has light, dark and System themes.** System follows your computer's setting.
 
 ## Requirements
 
@@ -136,11 +136,13 @@ Each workspace is a folder under `sessions/` that keeps everything for one migra
 
 Under **Workspace** in the sidebar, click **Change** to start a new session, switch to another one, rename it or delete it.
 
-## Dark mode
+## Settings and dark mode
 
-![Dark theme](docs/screenshots/07_dark_mode.png)
+![Dark theme with the Settings panel open](docs/screenshots/07_dark_mode.png)
 
-Use **Use dark theme** / **Use light theme** at the top of the sidebar to switch.
+Click the gear next to **CRF-MIGRATE** at the top of the sidebar to open **Settings**. Under **Theme**, pick Light, Dark or System. System follows your computer's light or dark setting and is the default the first time you start the app. Your choice is saved in `~/.crf-migrate/preferences.json` and is used the next time you open the app.
+
+Settings also shows the folder where your workspaces are saved and the app and Streamlit versions. Click the back arrow to return to the pages.
 
 ## Opening the output in other PDF viewers
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import streamlit as st
 
-THEMES = ("light", "dark")
+THEMES = ("light", "dark", "system")
 
 _FONTS = (
     "@import url('https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;700"
@@ -24,8 +24,21 @@ def _icon_css() -> str:
     return ":root {" + "".join(variables) + "}"
 
 
+# One dark palette, used by the Dark choice and by System when the OS is dark.
+_DARK_TOKENS = """
+  --taste-ground: #000;
+  --taste-tile: #323232;
+  --taste-raised: #1c1c1c;
+  --taste-ink: #f2f2f2;
+  --taste-ink-soft: #cdcdcd;
+  --taste-line: #484848;
+  --taste-line-strong: #989898;
+  --taste-alert: #ff9098;
+  --taste-success: #98e4af;
+"""
+
 _COMPONENTS = """
-/* The sidebar switch sets the same tokens on portals as on the app. */
+/* The theme marker sets the same tokens on portals as on the app. */
 :root {
   --taste-ground: #f2f2f2;
   --taste-tile: #e3e3e3;
@@ -51,17 +64,11 @@ _COMPONENTS = """
   --xl: 32px;
   --taste-dots: radial-gradient(circle, color-mix(in srgb, var(--taste-line) 60%, transparent) .75px, transparent .75px) 0 0 / 16px 16px;
 }
-body:has(#ui-theme-dark) {
-  --taste-ground: #000;
-  --taste-tile: #323232;
-  --taste-raised: #1c1c1c;
-  --taste-ink: #f2f2f2;
-  --taste-ink-soft: #cdcdcd;
-  --taste-line: #484848;
-  --taste-line-strong: #989898;
-  --taste-alert: #ff9098;
-  --taste-success: #98e4af;
-}
+body:has(#ui-theme-dark) {{_DARK}}
+/* System follows the OS live, with no rerun. */
+@media (prefers-color-scheme: dark) { body:has(#ui-theme-system) {{_DARK}} }
+.ui-os-dark { display: none; }
+@media (prefers-color-scheme: dark) { .ui-os-dark { display: inline; } .ui-os-light { display: none; } }
 
 /* Streamlit layout. The header contains the menu and sidebar opener. */
 .stApp, [data-testid="stAppViewContainer"] {
@@ -544,12 +551,49 @@ body:has(#ui-theme-dark) {
   [data-testid="stDialog"] .st-key-pair_preview .stHorizontalBlock { grid-template-columns: minmax(0,1fr); }
 }
 
-"""
+/* Settings drawer. The gear and Back are icon buttons; their words stay for screen readers. */
+.stApp :is(.st-key-brand_row,.st-key-settings_head) { display: grid; align-items: center; gap: var(--xs); }
+.stApp .st-key-brand_row { grid-template-columns: minmax(0,1fr) 32px; }
+.stApp .st-key-settings_head { grid-template-columns: 40px minmax(0,1fr); padding: var(--xs) 0; }
+/* 18px name and 28px mark keep the brand on one line beside the gear in the 204px column. */
+.stApp .st-key-brand_row .ui-brand { padding-right: 0; white-space: nowrap; font-size: 18px; }
+.stApp .st-key-brand_row .ui-brand img { width: 28px; height: 28px; }
+.stApp [data-testid="stSidebar"] :is(.st-key-ui_settings_gear,.st-key-ui_settings_back) button {
+  justify-content: center; padding: 0; gap: 0; min-height: 32px;
+}
+.stApp [data-testid="stSidebar"] .st-key-ui_settings_gear button { width: 32px; min-width: 32px; height: 32px; }
+.stApp [data-testid="stSidebar"] .st-key-ui_settings_back button { width: 40px; min-width: 40px; height: 40px; }
+.stApp :is(.st-key-ui_settings_gear,.st-key-ui_settings_back,.st-key-ui_theme_pick) button span { gap: 0; }
+.stApp :is(.st-key-ui_settings_gear,.st-key-ui_settings_back) button p,
+.stApp .st-key-ui_theme_pick button p {
+  position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap;
+}
+.stApp .ui-drawer-title { font: var(--section) !important; margin: 0; }
+.stApp [data-testid="stSidebar"] .st-key-ui_theme_pick { margin: var(--sm) var(--sm) 0; }
+.stApp .ui-drawer-note, .stApp .ui-path { margin: 0 var(--sm); }
+/* Selected theme: ink fill like the active page, never the yellow primary colour. */
+.stApp .st-key-ui_theme_pick [data-baseweb="button-group"] { gap: var(--xs); }
+.stApp .st-key-ui_theme_pick button {
+  min-height: 32px; width: 48px; padding: 0; justify-content: center; border-radius: var(--taste-radius);
+  background: var(--taste-raised); color: var(--taste-ink); border: 1px solid var(--taste-line-strong);
+}
+.stApp .st-key-ui_theme_pick button:hover { background: var(--taste-tile); color: var(--taste-ink); }
+.stApp .st-key-ui_theme_pick button[kind$="Active"] {
+  background: var(--taste-ink); color: var(--taste-ground); border-color: var(--taste-ink);
+}
+.stApp .ui-drawer-note { font: var(--caption); color: var(--taste-ink-soft); }
+.stApp .ui-path {
+  display: block; font: var(--caption); color: var(--taste-ink); background: var(--taste-raised);
+  border: 1px solid var(--taste-line); border-radius: var(--taste-radius); padding: var(--sm);
+  overflow-wrap: normal; word-break: normal; /* wrap at the <wbr> after each separator */
+}
+
+""".replace("{_DARK}", _DARK_TOKENS)
 
 
 def current_theme() -> str:
-    theme = st.session_state.get("ui_theme", "light")
-    return theme if theme in THEMES else "light"
+    theme = st.session_state.get("ui_theme", "system")
+    return theme if theme in THEMES else "system"
 
 
 def inject_theme() -> None:
@@ -560,13 +604,3 @@ def inject_theme() -> None:
         f"<style>{_FONTS}{_icon_css()}{_COMPONENTS}</style><div id='ui-theme-{theme}' hidden></div>",
         unsafe_allow_html=True,
     )
-
-
-def render_theme_toggle() -> None:
-    """Sidebar control: switch light/dark. Pressed state is announced via the label."""
-    theme = current_theme()
-    target = "dark" if theme == "light" else "light"
-    if st.button(f"Use {target} theme", key="ui_theme_toggle", use_container_width=True,
-                 help="Switch between the light and dark themes"):
-        st.session_state["ui_theme"] = target
-        st.rerun()
