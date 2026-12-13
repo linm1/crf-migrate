@@ -563,7 +563,17 @@ body:has(#ui-theme-dark) {{_DARK}}
 }
 .stApp [data-testid="stSidebar"] .st-key-ui_settings_gear button { width: 32px; min-width: 32px; height: 32px; }
 .stApp [data-testid="stSidebar"] .st-key-ui_settings_back button { width: 40px; min-width: 40px; height: 40px; }
-.stApp :is(.st-key-ui_settings_gear,.st-key-ui_settings_back,.st-key-ui_theme_pick) button span { gap: 0; }
+.st-key-ui_settings_gear { --icon: var(--fa-gear); }
+.st-key-ui_settings_back { --icon: var(--fa-arrow-left); }
+.st-key-ui_theme_pick button:nth-of-type(1) { --icon: var(--fa-sun); }
+.st-key-ui_theme_pick button:nth-of-type(2) { --icon: var(--fa-moon); }
+.st-key-ui_theme_pick button:nth-of-type(3) { --icon: var(--fa-desktop); }
+.stApp :is(.st-key-ui_settings_gear,.st-key-ui_settings_back,.st-key-ui_theme_pick) button::before {
+  content: ""; mask: var(--icon) center / contain no-repeat; background: currentColor;
+  width: 16px; height: 16px; flex: none;
+}
+/* The hidden label's wrapper takes no room, so the icon sits centred. */
+.stApp :is(.st-key-ui_settings_gear,.st-key-ui_settings_back,.st-key-ui_theme_pick) button > div { position: absolute; }
 .stApp :is(.st-key-ui_settings_gear,.st-key-ui_settings_back) button p,
 .stApp .st-key-ui_theme_pick button p {
   position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap;
@@ -574,7 +584,7 @@ body:has(#ui-theme-dark) {{_DARK}}
 /* Selected theme: ink fill like the active page, never the yellow primary colour. */
 .stApp .st-key-ui_theme_pick [data-baseweb="button-group"] { gap: var(--xs); }
 .stApp .st-key-ui_theme_pick button {
-  min-height: 32px; width: 48px; padding: 0; justify-content: center; border-radius: var(--taste-radius);
+  min-height: 32px; width: 48px; padding: 0; gap: 0; justify-content: center; border-radius: var(--taste-radius);
   background: var(--taste-raised); color: var(--taste-ink); border: 1px solid var(--taste-line-strong);
 }
 .stApp .st-key-ui_theme_pick button:hover { background: var(--taste-tile); color: var(--taste-ink); }
@@ -585,7 +595,7 @@ body:has(#ui-theme-dark) {{_DARK}}
 .stApp .ui-path {
   display: block; font: var(--caption); color: var(--taste-ink); background: var(--taste-raised);
   border: 1px solid var(--taste-line); border-radius: var(--taste-radius); padding: var(--sm);
-  overflow-wrap: normal; word-break: normal; /* wrap at the <wbr> after each separator */
+  overflow-wrap: anywhere; /* wraps at the <wbr> after each separator; breaks a name only if it is wider than the box */
 }
 
 """.replace("{_DARK}", _DARK_TOKENS)

@@ -1,6 +1,6 @@
 """Sidebar settings: a gear in the brand row swaps the sidebar for a settings drawer."""
-import tomllib
 from functools import lru_cache
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import streamlit as st
@@ -11,13 +11,6 @@ from ui.theme import THEMES, current_theme
 _OPEN_KEY = "ui_settings_open"
 _PICK_KEY = "ui_theme_pick"
 _SAVE_FAILED_KEY = "ui_prefs_save_failed"
-# The visible label is the icon; the word stays for screen readers (hidden by CSS in ui/theme.py).
-_THEME_LABELS = {
-    "light": ":material/light_mode: Light",
-    "dark": ":material/dark_mode: Dark",
-    "system": ":material/computer: System",
-}
-_PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 def load_saved_theme() -> None:
@@ -28,15 +21,15 @@ def load_saved_theme() -> None:
 
 def render_settings_button() -> None:
     """Gear button for the brand row; opens the drawer."""
-    st.button("Settings", key="ui_settings_gear", icon=":material/settings:", help="Settings",
-              on_click=_set_open, args=(True,))
+    # Icons on these buttons are Font Awesome masks from ui/theme.py; the words stay for screen readers.
+    st.button("Settings", key="ui_settings_gear", help="Settings", on_click=_set_open, args=(True,))
 
 
 def render_settings_drawer(sessions_dir: Path) -> None:
     """Settings view that replaces the sidebar navigation until Back is pressed."""
     with st.container(key="settings_head", horizontal=True, vertical_alignment="center"):
-        st.button("Back to navigation", key="ui_settings_back", icon=":material/arrow_back:",
-                  help="Back to navigation", on_click=_set_open, args=(False,))
+        st.button("Back to navigation", key="ui_settings_back", help="Back to navigation",
+                  on_click=_set_open, args=(False,))
         st.markdown('<p class="ui-drawer-title" role="heading" aria-level="2">Settings</p>',
                     unsafe_allow_html=True)
     _render_theme_picker()
@@ -67,8 +60,8 @@ def breakable_path(path: Path) -> str:
 @lru_cache(maxsize=1)
 def app_version() -> str:
     try:
-        return tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))["project"]["version"]
-    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return version("crf-migrate")
+    except PackageNotFoundError:  # run from a checkout that was never pip-installed
         return "unknown"
 
 
@@ -83,7 +76,7 @@ def is_settings_open() -> bool:
 def _render_theme_picker() -> None:
     if _PICK_KEY not in st.session_state:
         st.session_state[_PICK_KEY] = current_theme()
-    st.segmented_control("Theme", THEMES, key=_PICK_KEY, format_func=_THEME_LABELS.__getitem__,
+    st.segmented_control("Theme", THEMES, key=_PICK_KEY, format_func=str.capitalize,
                          on_change=_on_theme_pick)
     _note(_theme_caption(current_theme()))
     if st.session_state.get(_SAVE_FAILED_KEY):
