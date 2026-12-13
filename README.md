@@ -13,7 +13,7 @@ It runs on your own computer as a local web app. Your PDFs stay on your machine.
 
 - **Reads your existing aCRF.** It pulls out every SDTM annotation with its form, visit, nearby field label and style. It also picks up the arrow connectors that point from an annotation to a field.
 - **Reads the new blank CRF.** It finds each form and its fields: text fields, dates, checkboxes and section headers.
-- **Matches annotations to fields.** When the label is the same (same spelling and case) on the same form, it is an exact match and is approved for you. Similar labels become fuzzy matches. When no label fits but the form still exists, it falls back to the annotation's position on the page. Otherwise the annotation is left unmatched. Anything that is not exact waits for your review.
+- **Matches annotations to fields.** When the label is the same (same spelling and case) on the same form, it is an exact match and is approved for you. Similar labels become fuzzy matches. When no label fits but the form still exists, it falls back to the annotation's position on the page. Otherwise the annotation is left unmatched. Domain labels always fall back to the same spot on the same page number. Anything that is not exact waits for your review.
 - **Lets you fix the pairings.** The Re-pair window shows the old page and the new page side by side, with suggested fields and a search by form. **Zoom to box** zooms both pages in on the annotation.
 - **Writes the new aCRF.** You get a PDF with the approved annotations and arrows in place, plus a QC report that lists what was written, skipped or still waiting for review.
 - **Adapts to your CRF style through profiles.** Rules for sorting annotations, finding form names and visits, matching thresholds and output style all live in a profile, which you edit in the app. No code changes are needed.
@@ -118,7 +118,7 @@ You can also re-pair a match that is already approved. Opening it sets it back t
 
 Click **Generate**. Only approved matches are written, so the button appears once at least one match is approved. The cards show how many annotations were written, skipped, unmatched, still waiting for re-pairing, or moved slightly to fit their field. If the aCRF has arrows, a line below them shows how many were written. Look through the result in the preview, then click **Download PDF** and **Download QC report (JSON)**.
 
-When you change annotations in Phase 1 or fields in Phase 2, the later phases are marked as not done, and you run them again. Their old files stay in the workspace until they are replaced.
+When you change annotations in Phase 1 or fields in Phase 2, the later phases are marked as not done, and you run them again. Their old files stay in the workspace until they are replaced, and if you reopen the workspace first, the old matches and output show up again. Run Phases 3 and 4 again before you use the output.
 
 ## Workspaces
 
