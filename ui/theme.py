@@ -572,6 +572,16 @@ body:has(#ui-theme-dark) {{_DARK}}
   content: ""; mask: var(--icon) center / contain no-repeat; background: currentColor;
   width: 16px; height: 16px; flex: none;
 }
+/* High Contrast replaces backgrounds, which would blank the masks and the selected fill: use system colours. */
+@media (forced-colors: active) {
+  .stApp :is(.st-key-ui_settings_gear,.st-key-ui_settings_back,.st-key-ui_theme_pick) button::before {
+    forced-color-adjust: none; background: ButtonText;
+  }
+  .stApp .st-key-ui_theme_pick button[kind$="Active"] {
+    forced-color-adjust: none; background: Highlight; border-color: Highlight;
+  }
+  .stApp .st-key-ui_theme_pick button[kind$="Active"]::before { background: HighlightText; }
+}
 /* The hidden label's wrapper takes no room, so the icon sits centred. */
 .stApp :is(.st-key-ui_settings_gear,.st-key-ui_settings_back,.st-key-ui_theme_pick) button > div { position: absolute; }
 .stApp :is(.st-key-ui_settings_gear,.st-key-ui_settings_back) button p,
