@@ -48,15 +48,15 @@ def test_compute_target_rect_no_anchor():
 
 
 def test_compute_target_rect_clamped():
-    """Out-of-bounds result is clamped to page dimensions."""
-    # dx = 550 - 50 = 500, x0 = 60 + 500 = 560, x1 = 660 → clamped to 595
+    """Out-of-bounds result is shifted onto the page with its size kept."""
+    # dx = 550 - 50 = 500, x0 = 60 + 500 = 560, x1 = 660 → shifted left so x1 = 595
     annot = _make_annot(rect=[550.0, 200.0, 650.0, 220.0],
                         anchor_rect=[50.0, 200.0, 150.0, 215.0])
     field = _make_field()
     result = compute_target_rect(annot, field, [field])
-    assert result[0] == pytest.approx(560.0)   # x0 in-bounds
+    assert result[0] == pytest.approx(495.0)   # x0 shifted left
     assert result[1] == pytest.approx(300.0)   # y0 unchanged
-    assert result[2] == pytest.approx(595.0)   # x1 clamped to page_width
+    assert result[2] == pytest.approx(595.0)   # x1 at page_width
     assert result[3] == pytest.approx(320.0)   # y1 unchanged
     assert result[2] >= result[0]              # geometrically valid
 
@@ -73,7 +73,8 @@ def test_compute_target_rect_peer_fallback():
     # dx = 580 - 50 = 530, x0 = 60 + 530 = 590 → OOB (> page_width 595 after x1=690)
     # peer fallback: leftmost peer (f2 has x0=10 < f1 x0=60 but f1 is the matched field)
     # _apply_placement_guard finds peers with same label on same page (f2), uses leftmost
-    assert result == pytest.approx([10.0, 400.0, 150.0, 415.0])
+    # Origin comes from the peer; the source annotation's 100x20 is kept.
+    assert result == pytest.approx([10.0, 400.0, 110.0, 420.0])
 
 
 from ui.phase3_review import _compute_predicted_confidence
@@ -85,6 +86,13 @@ def test_predicted_confidence_exact_label():
     field = _make_field(label="Adverse Event Term", visit="Week 1")
     score = _compute_predicted_confidence(annot, field, visit_boost=5.0)
     assert score == pytest.approx(1.0)
+
+
+def test_predicted_confidence_ignores_label_case():
+    """UI preview lowercases like the matcher, so case drift alone is still 1.0."""
+    annot = _make_annot(anchor_text="Date of Birth")
+    field = _make_field(label="DATE OF BIRTH")
+    assert _compute_predicted_confidence(annot, field, visit_boost=5.0) == pytest.approx(1.0)
 
 
 def test_predicted_confidence_no_visit_boost():
@@ -201,3 +209,97 @@ def test_confirm_repair_matches_the_step_by_step_result():
 
     assert _confirm_repair(matches, annot, chosen, fields, 5.0) == expected
     assert matches[0].field_id == "f_old"  # input list untouched
+
+
+def test_confirm_repair_sets_placement_adjusted_on_clamp_and_peer_fallback():
+    from ui.phase3_review import _confirm_repair
+
+    annot = _make_annot(
+        anchor_text="Edge",
+        rect=[100.0, 200.0, 200.0, 220.0],
+        anchor_rect=[50.0, 200.0, 150.0, 215.0],
+    )
+    chosen = _make_field(
+        id="f_edge",
+        label="Edge",
+        page=1,
+        rect=[520.0, 300.0, 580.0, 315.0],
+        page_width=595.0,
+        page_height=842.0,
+    )
+    clamped = _confirm_repair([_make_match()], annot, chosen, [chosen], 5.0)
+    assert clamped[0].target_rect == pytest.approx([495.0, 300.0, 595.0, 320.0])
+    assert clamped[0].placement_adjusted is True
+
+    peer = _make_field(
+        id="f_peer",
+        label="Edge",
+        page=1,
+        rect=[40.0, 300.0, 120.0, 315.0],
+        page_width=595.0,
+        page_height=842.0,
+    )
+    peered = _confirm_repair([_make_match()], annot, chosen, [chosen, peer], 5.0)
+    assert peered[0].target_rect == pytest.approx([40.0, 300.0, 140.0, 320.0])
+    assert peered[0].placement_adjusted is True
+
+
+def test_confirm_repair_resets_placement_adjusted_when_clean_placement():
+    from ui.phase3_review import _confirm_repair
+
+    annot = _make_annot(
+        anchor_text="Adverse Event Term",
+        rect=[100.0, 200.0, 200.0, 220.0],
+        anchor_rect=[50.0, 200.0, 150.0, 215.0],
+    )
+    chosen = _make_field(id="f_clean", rect=[60.0, 300.0, 200.0, 315.0])
+    prior = _make_match(placement_adjusted=True)
+
+    repaired = _confirm_repair([prior], annot, chosen, [chosen], 5.0)
+    assert repaired[0].target_rect == pytest.approx([110.0, 300.0, 210.0, 320.0])
+    assert repaired[0].placement_adjusted is False
+
+
+def test_repair_handles_three_coord_source_rect_without_anchor():
+    from src.matcher import place_annotation
+    from ui.phase3_review import _confirm_repair
+
+    annot = _make_annot(
+        anchor_text="",
+        anchor_rect=None,
+        rect=[100.0, 200.0, 200.0],  # malformed 3-coordinate CSV rect
+    )
+    in_bounds = _make_field(
+        id="f_in",
+        label="Field A",
+        page=1,
+        rect=[60.0, 300.0, 200.0, 315.0],
+        page_width=595.0,
+        page_height=842.0,
+    )
+    assert compute_target_rect(annot, in_bounds, [in_bounds]) == pytest.approx([60.0, 300.0, 200.0, 315.0])
+    assert place_annotation(annot, in_bounds, [in_bounds]) == ([60.0, 300.0, 200.0, 315.0], False)
+    confirmed_in = _confirm_repair([_make_match()], annot, in_bounds, [in_bounds], 5.0)
+    assert confirmed_in[0].target_rect == pytest.approx([60.0, 300.0, 200.0, 315.0])
+    assert confirmed_in[0].placement_adjusted is False
+
+    oob_field = _make_field(
+        id="f_oob",
+        label="Field A",
+        page=1,
+        rect=[620.0, 300.0, 680.0, 315.0],
+        page_width=595.0,
+        page_height=842.0,
+    )
+    peer = _make_field(
+        id="f_peer",
+        label="Field A",
+        page=1,
+        rect=[40.0, 300.0, 120.0, 315.0],
+        page_width=595.0,
+        page_height=842.0,
+    )
+    assert place_annotation(annot, oob_field, [oob_field, peer]) == ([40.0, 300.0, 120.0, 315.0], True)
+    confirmed_oob = _confirm_repair([_make_match()], annot, oob_field, [oob_field, peer], 5.0)
+    assert confirmed_oob[0].target_rect == pytest.approx([40.0, 300.0, 120.0, 315.0])
+    assert confirmed_oob[0].placement_adjusted is True

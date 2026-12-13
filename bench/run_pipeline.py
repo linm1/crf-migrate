@@ -165,9 +165,12 @@ def _scipy_parity_check(
     tgt_cl,
     baseline_matches,
 ) -> int | None:
-    """Compare match_annotations with and without _SCIPY_AVAILABLE if that attribute exists."""
+    """Compare match_annotations with and without _SCIPY_AVAILABLE if that attribute exists.
+
+    Returns None when _SCIPY_AVAILABLE is absent (single built-in solver).
+    """
     if not hasattr(matcher_mod, "_SCIPY_AVAILABLE"):
-        return 0
+        return None
     orig = matcher_mod._SCIPY_AVAILABLE
     try:
         matcher_mod._SCIPY_AVAILABLE = False

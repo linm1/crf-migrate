@@ -3,6 +3,7 @@
 All tests use programmatic synthetic PDFs via fitz — no fixture file dependencies.
 """
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 import fitz
 import pytest
@@ -20,7 +21,14 @@ from src.profile_models import (
     StyleDefaults,
     VisitRule,
 )
-from src.writer import build_qc_report, write_annotations, _normalise_font_name, _apply_font_style
+from src.writer import (
+    _apply_font_style,
+    _build_ds,
+    _build_rc,
+    _normalise_font_name,
+    build_qc_report,
+    write_annotations,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -77,7 +85,7 @@ def make_match(
         field_id="field-001",
         match_type=match_type,
         confidence=1.0,
-        target_rect=target_rect or [50.0, 80.0, 250.0, 100.0],
+        target_rect=[50.0, 80.0, 250.0, 100.0] if target_rect is None else target_rect,
         target_page=target_page,
         status=status,
     )
@@ -979,3 +987,171 @@ def test_cl_stripped_from_output(tmp_path):
 
     assert cl == "null"
     assert b"/CL" not in output.read_bytes()
+
+
+# ---------------------------------------------------------------------------
+# Stage 1 invariant guards: invalid rects, RGB clamping, XML/CSS escaping
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "bad_rect",
+    [
+        [50.0, 80.0, 250.0],                 # too short
+        [],                                 # empty
+        [50.0, 80.0, 50.0, 100.0],          # zero-width
+        [50.0, 80.0, 250.0, 80.0],          # zero-height
+        [250.0, 80.0, 50.0, 100.0],         # inverted X
+        [50.0, 100.0, 250.0, 80.0],         # inverted Y
+        [float("nan"), 80.0, 250.0, 100.0], # NaN
+        [50.0, 80.0, float("inf"), 100.0],  # Inf
+    ],
+)
+def test_invalid_target_rect_skipped_without_crash(tmp_path, bad_rect):
+    """Degenerate, inverted, or non-finite target_rect must skip gracefully and
+    record annotation_id in skipped + invalid_rect_ids, keeping conservation."""
+    target = make_target_pdf(tmp_path)
+    output = tmp_path / "output.pdf"
+    good_annot = make_annotation(annot_id="good-1")
+    bad_annot = make_annotation(annot_id="bad-1")
+    good_match = make_match(annot_id="good-1", status="approved", target_rect=[50.0, 80.0, 250.0, 100.0])
+    bad_match = make_match(annot_id="bad-1", status="approved", target_rect=bad_rect)
+    profile = _make_profile()
+
+    report = write_annotations(target, output, [good_match, bad_match], [good_annot, bad_annot], profile)
+
+    assert report["total_matches"] == 2
+    assert report["written"] == 1
+    assert report["skipped"] == 1
+    assert report["written"] + report["skipped"] == report["total_matches"]
+    assert report["invalid_rect_ids"] == ["bad-1"]
+
+    doc = fitz.open(str(output))
+    assert len(list(doc[0].annots())) == 1
+    doc.close()
+
+
+def test_build_qc_report_invalid_rect_ids_default_and_explicit():
+    matches = [make_match(annot_id="a1"), make_match(annot_id="a2")]
+    default_report = build_qc_report(matches, ["a1"], ["a2"])
+    assert default_report["invalid_rect_ids"] == []
+
+    explicit_report = build_qc_report(matches, ["a1"], ["a2"], invalid_rect_ids=["a2"])
+    assert explicit_report["invalid_rect_ids"] == ["a2"]
+
+
+def test_build_rc_escapes_xml_quotes_and_clamps_rgb():
+    """/RC XML must remain well-formed for <>&\"' in content/family, preserve
+    CSS-escaped font names cleanly in both /RC and /DS, and clamp RGB to #00..#FF."""
+    family = "Font'\"\\<>&Name"
+    rc = _build_rc(
+        content="<tag>&\"'value",
+        family=family,
+        size=10.0,
+        is_bold=True,
+        is_italic=False,
+        text_color=(-0.5, 1.5, 0.5),
+    )
+    root = ET.fromstring(rc)
+    span = root.find(".//{http://www.w3.org/1999/xhtml}span")
+    assert span is not None
+    assert span.text == "<tag>&\"'value"
+    assert "color:#00FF80" in span.attrib["style"]
+    assert "font-family:'Font\\'\"\\\\<>&Name'" in span.attrib["style"]
+
+    ds = _build_ds(family, 10.0)
+    assert ds == "text-decoration:;font-size:10.00pt;font-family:'Font\\'\"\\\\<>&Name'"
+
+
+def test_build_rc_and_ds_preserve_apostrophe_in_font_name():
+    """Font names with apostrophes (e.g. O'Neil) must stay CSS-escaped in /RC and /DS."""
+    rc = _build_rc("Body", "O'Neil", 10.0, False, False, (0.0, 0.0, 0.0))
+    root = ET.fromstring(rc)
+    span = root.find(".//{http://www.w3.org/1999/xhtml}span")
+    assert span is not None
+    assert "font-family:'O\\'Neil'" in span.attrib["style"]
+    assert "font-family:'O'Neil'" not in span.attrib["style"]
+
+    ds = _build_ds("O'Neil", 10.0)
+    assert ds == "text-decoration:;font-size:10.00pt;font-family:'O\\'Neil'"
+
+
+def test_write_annotations_escapes_rc_end_to_end(tmp_path):
+    """End-to-end PDF round-trip with <>&\"' in content and font name + out-of-range RGB."""
+    target = make_target_pdf(tmp_path)
+    output = tmp_path / "output.pdf"
+    annot = AnnotationRecord(
+        id="annot-xml",
+        page=1,
+        content="A < B & C > \"D\" 'E' (parens)",
+        domain="DM",
+        category="sdtm_mapping",
+        matched_rule="test",
+        rect=[100.0, 90.0, 300.0, 110.0],
+        style=StyleInfo(
+            font="Custom'\"<>&Font",
+            font_size=10.0,
+            text_color=[-0.5, 1.5, 0.5],
+            fill_color=[0.75, 1.0, 1.0],
+        ),
+    )
+    match = make_match(annot_id="annot-xml", status="approved")
+    profile = _make_profile()
+    profile.style_defaults.use_source_style = True
+
+    write_annotations(target, output, [match], [annot], profile)
+
+    doc = fitz.open(str(output))
+    xref = list(doc[0].annots())[0].xref
+    rc = doc.xref_get_key(xref, "RC")[1]
+    ds = doc.xref_get_key(xref, "DS")
+    doc.close()
+
+    root = ET.fromstring(rc)
+    span = root.find(".//{http://www.w3.org/1999/xhtml}span")
+    assert span is not None
+    assert "color:#00FF80" in span.attrib["style"]
+    assert "font-family:'Custom\\'\"<>&Font'" in span.attrib["style"]
+    assert ds == ("string", "text-decoration:;font-size:10.00pt;font-family:'Custom\\'\"<>&Font'")
+
+
+def test_write_annotations_preserves_quoted_font_family_round_trip(tmp_path):
+    """Quoted font names like O'Neil round-trip intact through /RC, /DS, and re-extraction."""
+    from src.extractor import _parse_richtext_typography, extract_annotations
+    from src.rule_engine import RuleEngine
+
+    target = make_target_pdf(tmp_path)
+    profile = _make_profile()
+    profile.style_defaults.use_source_style = True
+
+    for idx, family in enumerate(("O'Neil", 'Custom\'"\\<>&Font')):
+        output = tmp_path / f"output_{idx}.pdf"
+        annot = AnnotationRecord(
+            id=f"annot-font-{idx}",
+            page=1,
+            content="DM_TEST",
+            domain="DM",
+            category="sdtm_mapping",
+            matched_rule="test",
+            rect=[100.0, 90.0, 300.0, 110.0],
+            style=StyleInfo(font=family, font_size=10.0),
+        )
+        match = make_match(annot_id=annot.id, status="approved")
+        write_annotations(target, output, [match], [annot], profile)
+
+        doc = fitz.open(str(output))
+        xref = list(doc[0].annots())[0].xref
+        rc = doc.xref_get_key(xref, "RC")[1]
+        ds = doc.xref_get_key(xref, "DS")
+        doc.close()
+
+        escaped = family.replace("\\", "\\\\").replace("'", "\\'")
+        root = ET.fromstring(rc)
+        span = root.find(".//{http://www.w3.org/1999/xhtml}span")
+        assert span is not None
+        assert f"font-family:'{escaped}'" in span.attrib["style"]
+        assert ds == ("string", f"text-decoration:;font-size:10.00pt;font-family:'{escaped}'")
+        assert _parse_richtext_typography(rc)[0] == family
+
+        extracted = extract_annotations(output, profile, RuleEngine(profile))
+        assert len(extracted) == 1
+        assert extracted[0].style.font == family

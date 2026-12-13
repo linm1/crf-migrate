@@ -434,6 +434,28 @@ class TestDuplicateDedup:
         assert len(records) == 2
 
 
+class TestDedupOrderBoundary:
+    def test_dedup_arrows_greedy_document_order_and_non_transitivity(self):
+        """Document-order winner & non-transitivity boundary: A~B and B~C
+        within tol=0.75, but A!~C (1.2pt apart). Order [A, B, C] keeps [A, C];
+        order [B, A, C] keeps [B]."""
+        from src.extractor import _dedup_arrows
+
+        a = {"page": 1, "vertices": ((0.0, 0.0), (10.0, 0.0)), "color": (1.0, 0.0, 0.0), "id": "A"}
+        b = {"page": 1, "vertices": ((0.6, 0.0), (10.6, 0.0)), "color": (1.0, 0.0, 0.0), "id": "B"}
+        c = {"page": 1, "vertices": ((1.2, 0.0), (11.2, 0.0)), "color": (1.0, 0.0, 0.0), "id": "C"}
+
+        qc1: list[str] = []
+        kept_abc = _dedup_arrows([a, b, c], vertex_tolerance_pt=0.75, qc_issues=qc1)
+        assert [item["id"] for item in kept_abc] == ["A", "C"]
+        assert len(qc1) == 1
+
+        qc2: list[str] = []
+        kept_bac = _dedup_arrows([b, a, c], vertex_tolerance_pt=0.75, qc_issues=qc2)
+        assert [item["id"] for item in kept_bac] == ["B"]
+        assert len(qc2) == 2
+
+
 class TestHeadTextAbsentKept:
     def test_head_with_no_nearby_text_kept_with_empty_head_text(self, tmp_path):
         """A tail-snapped arrow whose head finds no text within

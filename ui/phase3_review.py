@@ -7,10 +7,16 @@ import time
 from pathlib import Path
 
 import streamlit as st
-from rapidfuzz import fuzz as _fuzz
 
 from src.csv_handler import export_matches_csv, import_matches_csv
-from src.matcher import apply_manual_match, batch_approve_exact, compute_target_rect, match_annotations
+from src.matcher import (
+    apply_manual_match,
+    batch_approve_exact,
+    compute_fuzzy_score,
+    compute_target_rect,
+    match_annotations,
+    place_annotation,
+)
 from src.models import AnnotationRecord, FieldRecord, MatchRecord
 from src.pdf_utils import build_form_clusters_from_toc
 from src.session import Session
@@ -55,23 +61,8 @@ def _compute_predicted_confidence(
     field: FieldRecord,
     visit_boost: float,
 ) -> float:
-    """Predict match confidence using the same formula as matcher fuzzy passes.
-
-    Score = token_sort_ratio(anchor_text, label) + visit_boost × visit_match
-    Normalised to 0.0–1.0, capped at 1.0.
-    """
-    raw = _fuzz.token_sort_ratio(annot.anchor_text, field.label)
-    visit_a, visit_b = annot.visit.lower(), field.visit.lower()
-    if visit_a and visit_b:
-        if visit_a == visit_b:
-            boost = visit_boost
-        elif visit_a in visit_b or visit_b in visit_a:
-            boost = visit_boost * 0.5
-        else:
-            boost = 0.0
-    else:
-        boost = 0.0
-    return min((raw + boost) / 100.0, 1.0)
+    """Predict match confidence with the matcher's own score, scaled to 0.0-1.0."""
+    return min(compute_fuzzy_score(annot, field, visit_boost) / 100.0, 1.0)
 
 
 def _field_display_label(field: FieldRecord | None) -> str:
@@ -521,9 +512,16 @@ def _confirm_repair(
     visit_boost: float,
 ) -> list[MatchRecord]:
     """Return a new match list with `annot` manually paired to `chosen`."""
-    new_rect = compute_target_rect(annot, chosen, fields)
+    new_rect, was_adjusted = place_annotation(annot, chosen, fields)
     predicted = _compute_predicted_confidence(annot, chosen, visit_boost)
-    paired = apply_manual_match(list(matches), annot.id, chosen.id, new_rect, chosen.page)
+    paired = apply_manual_match(
+        list(matches),
+        annot.id,
+        chosen.id,
+        new_rect,
+        chosen.page,
+        placement_adjusted=was_adjusted,
+    )
     return [
         m.model_copy(update={"confidence": predicted}) if m.annotation_id == annot.id else m
         for m in paired

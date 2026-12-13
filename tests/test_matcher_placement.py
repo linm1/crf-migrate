@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import uuid
 
-from src.matcher import _apply_placement_guard, _check_dim_guard, _exact_pass
+import pytest
+
+from src.matcher import _apply_placement_guard, _check_dim_guard, _clamp_to_page, _exact_pass
 from src.models import AnnotationRecord, FieldRecord, MatchRecord
 from src.writer import build_qc_report
 
@@ -85,11 +87,11 @@ def test_oob_left_triggers_leftmost_fallback() -> None:
 
 
 def test_no_peer_falls_back_to_clamp() -> None:
-    """OOB rect but no same-label peer: clamp fires instead of peer fallback."""
+    """OOB rect but no same-label peer: rect is shifted onto the page, size kept."""
     # Source annotation rect [520, 100, 580, 120], anchor [420, 100, 500, 120] -> dx = +100
     # Target field rect [480, 200, 560, 220]
     # _apply_anchor_offset -> x0 = 480 + 100 = 580, x1 = 580 + 60 = 640 > 600 (OOB)
-    # No other "Unique" field; clamp fires: x1 clamped to 600
+    # No other "Unique" field; clamp fires: rect shifted left so x1 == 600
 
     matched_field = _make_field("Unique", rect=[480.0, 200.0, 560.0, 220.0])
     all_fields = [matched_field]  # matched_field excluded in peer search -> no peers
@@ -99,7 +101,7 @@ def test_no_peer_falls_back_to_clamp() -> None:
     final_rect, was_adjusted = _apply_placement_guard(target_rect, matched_field, all_fields)
 
     assert was_adjusted is True
-    assert final_rect == [580.0, 200.0, 600.0, 220.0]
+    assert final_rect == [540.0, 200.0, 600.0, 220.0]
 
 
 def test_in_bounds_no_adjustment() -> None:
@@ -217,3 +219,29 @@ def test_qc_report_includes_adjusted_ids() -> None:
     adjusted_ids = report["placement_adjusted_ids"]
     assert set(adjusted_ids) == {id_adjusted_1, id_adjusted_2}
     assert id_not_adjusted not in adjusted_ids
+
+
+@pytest.mark.parametrize(
+    "rect, expected",
+    [
+        ([620.0, 461.0, 675.0, 477.0], [540.0, 461.0, 595.0, 477.0]),  # wholly right
+        ([-70.0, 461.0, -15.0, 477.0], [0.0, 461.0, 55.0, 477.0]),  # wholly left
+        ([100.0, 860.0, 155.0, 876.0], [100.0, 826.0, 155.0, 842.0]),  # wholly below
+        ([100.0, -40.0, 155.0, -24.0], [100.0, 0.0, 155.0, 16.0]),  # wholly above
+        ([-80.0, -30.0, -20.0, -10.0], [0.0, 0.0, 60.0, 20.0]),
+        ([-50.0, 100.0, 700.0, 120.0], [0.0, 100.0, 595.0, 120.0]),  # wider than page
+        ([10.0, -5.0, 40.0, 900.0], [10.0, 0.0, 40.0, 842.0]),  # taller than page
+        ([620.0, 100.0, 620.0, 120.0], [595.0, 100.0, 595.0, 120.0]),  # zero width
+    ],
+)
+def test_clamp_to_page_shifts_without_cropping(rect: list[float], expected: list[float]) -> None:
+    clamped, adjusted = _clamp_to_page(rect, 595.0, 842.0)
+    assert clamped == expected
+    assert adjusted is True
+    assert _clamp_to_page(clamped, 595.0, 842.0) == (expected, False)
+
+
+def test_clamp_to_page_unknown_dims_is_noop() -> None:
+    rect = [620.0, 461.0, 675.0, 477.0]
+    assert _clamp_to_page(rect, 0.0, 842.0) == (rect, False)
+    assert _clamp_to_page(rect, 595.0, 0.0) == (rect, False)

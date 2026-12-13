@@ -522,6 +522,23 @@ class TestApplyManualMatch:
         updated = apply_manual_match([stale], "a1", "f_new", [1.0, 2.0, 3.0, 4.0], 7)
         assert updated[0].placement_adjusted is False
 
+    def test_sets_placement_adjusted_when_explicitly_passed(self):
+        """apply_manual_match preserves placement_adjusted=True when passed by caller."""
+        stale = MatchRecord(
+            annotation_id="a1",
+            field_id="f_old",
+            match_type="position_only",
+            confidence=0.5,
+            target_rect=[0.0, 0.0, 10.0, 10.0],
+            target_page=6,
+            status="re-pairing",
+            placement_adjusted=False,
+        )
+        updated = apply_manual_match(
+            [stale], "a1", "f_new", [1.0, 2.0, 3.0, 4.0], 7, placement_adjusted=True
+        )
+        assert updated[0].placement_adjusted is True
+
 
 # ---------------------------------------------------------------------------
 # T3.08 — batch_approve_exact: only exact records get approved
@@ -833,6 +850,20 @@ class TestVisitBoost:
 
 
 # ---------------------------------------------------------------------------
+# Duplicate annotation ids
+# ---------------------------------------------------------------------------
+
+def test_duplicate_annotation_ids_are_rejected(dm_annotation, dm_field, default_profile):
+    """One MatchRecord per annotation is impossible with shared ids, so fail loudly."""
+    other = dm_annotation.model_copy(update={"id": "annot-002"})
+    with pytest.raises(ValueError, match=r"annot-001, annot-002"):
+        match_annotations(
+            [other, dm_annotation, dm_annotation, other], [dm_field],
+            default_profile, SOURCE_DIMS, TARGET_DIMS,
+        )
+
+
+# ---------------------------------------------------------------------------
 # TestBipartiteMatching — globally optimal assignment
 # ---------------------------------------------------------------------------
 
@@ -870,63 +901,48 @@ class TestBipartiteMatching:
         assert matched["a1"].field_id == "f1"
         assert matched["a2"].field_id == "f2"
 
-    def test_bipartite_fallback_to_greedy_when_no_scipy(self):
-        """When scipy is unavailable, fall back to greedy and emit a warning."""
+    def test_bipartite_stays_optimal_without_scipy(self):
+        """With scipy blocked there is no warning and no greedy result: still optimal."""
+        import importlib
         import sys
         import warnings
 
-        a1 = _make_annot("a1", "Heart Rate", form_name="VITALS_OLD")
-        f1 = _make_field("f1", "Heart Rate", form_name="VITALS_NEW")
+        import src.matcher as matcher_module
 
-        profile = _make_profile(
-            fuzzy_same_form_threshold=0.99,
-            fuzzy_cross_form_threshold=0.70,
-        )
-
-        # Temporarily remove scipy from sys.modules and block its import
-        import unittest.mock as mock
-
-        original_scipy = sys.modules.get("scipy")
-        original_scipy_optimize = sys.modules.get("scipy.optimize")
-
-        # Block scipy import
-        sys.modules["scipy"] = None  # type: ignore
-        sys.modules["scipy.optimize"] = None  # type: ignore
+        # A1: F1=100, F2=90. A2: F1=95, F2=0. Greedy takes (A1,F1) for 100 total.
+        scores = [[100.0, 90.0], [95.0, 0.0]]
+        blocked = ("scipy", "scipy.optimize")
+        originals = {name: sys.modules.get(name) for name in blocked}
+        for name in blocked:
+            sys.modules[name] = None  # type: ignore
 
         try:
-            # Force reimport of matcher without scipy
-            import importlib
-            import src.matcher as matcher_module
             importlib.reload(matcher_module)
-
             with warnings.catch_warnings(record=True) as w:
                 warnings.simplefilter("always")
-                result = matcher_module.match_annotations(
-                    [a1], [f1], profile, SOURCE_DIMS, TARGET_DIMS
+                pairs = matcher_module._bipartite_assign(
+                    [0, 1], [0, 1], lambda a, f: scores[a][f], 50.0
                 )
 
-            # Greedy fallback should still produce a fuzzy match
-            assert len(result) == 1
-            assert result[0].match_type == "fuzzy"
-            assert result[0].field_id == "f1"
-
-            # A warning should have been emitted about scipy unavailability
-            scipy_warnings = [x for x in w if "scipy" in str(x.message).lower()]
-            assert len(scipy_warnings) >= 1
+            assert pairs == [(0, 1, 90.0), (1, 0, 95.0)]
+            assert not [x for x in w if issubclass(x.category, RuntimeWarning)]
         finally:
-            # Restore scipy
-            if original_scipy is not None:
-                sys.modules["scipy"] = original_scipy
-            else:
-                sys.modules.pop("scipy", None)
-            if original_scipy_optimize is not None:
-                sys.modules["scipy.optimize"] = original_scipy_optimize
-            else:
-                sys.modules.pop("scipy.optimize", None)
-            # Reload matcher with real scipy restored
-            import importlib
-            import src.matcher as matcher_module
+            for name, module in originals.items():
+                if module is not None:
+                    sys.modules[name] = module
+                else:
+                    sys.modules.pop(name, None)
             importlib.reload(matcher_module)
+
+    @pytest.mark.parametrize("n_annots, n_fields", [(3, 5), (5, 3), (4, 4)])
+    def test_bipartite_tied_scores_keep_document_order(self, n_annots, n_fields):
+        """Repeated labels tie on every cell: the Nth annotation takes the Nth field."""
+        from src.matcher import _bipartite_assign
+
+        pairs = _bipartite_assign(
+            list(range(n_annots)), list(range(n_fields)), lambda a, f: 100.0, 50.0
+        )
+        assert pairs == [(i, i, 100.0) for i in range(min(n_annots, n_fields))]
 
 
 # ---------------------------------------------------------------------------

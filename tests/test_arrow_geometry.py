@@ -188,6 +188,36 @@ def test_hybrid_zero_width_source_box_no_zero_division():
     assert isinstance(result, tuple)
 
 
+def test_hybrid_zero_width_source_unit_target_no_zero_division():
+    """Counterexample: sw=0 and tw=1 previously triggered sw = 0 or 1.0 ->
+    tw/sw == 1.0 -> Branch A -> ZeroDivisionError in relative_offset_on_box."""
+    source_box = (10.0, 10.0, 10.0, 30.0)
+    target_box = (0.0, 0.0, 1.0, 20.0)
+    result = hybrid_endpoint_placement(
+        source_box, (10.0, 20.0), target_box, (-50.0, 10.0),
+    )
+    assert result == edge_midpoint_from_direction((-50.0, 10.0), target_box)
+
+
+def test_hybrid_zero_height_source_unit_target_no_zero_division():
+    """Counterexample: sh=0 and th=1 previously triggered ZeroDivisionError."""
+    source_box = (10.0, 10.0, 30.0, 10.0)
+    target_box = (0.0, 0.0, 20.0, 1.0)
+    result = hybrid_endpoint_placement(
+        source_box, (20.0, 10.0), target_box, (10.0, -50.0),
+    )
+    assert result == edge_midpoint_from_direction((10.0, -50.0), target_box)
+
+
+def test_hybrid_inverted_boxes_fall_back_to_branch_b():
+    source_box = (30.0, 30.0, 10.0, 10.0)
+    target_box = (20.0, 20.0, 0.0, 0.0)
+    result = hybrid_endpoint_placement(
+        source_box, (20.0, 20.0), target_box, (-50.0, 10.0),
+    )
+    assert result == edge_midpoint_from_direction((-50.0, 10.0), target_box)
+
+
 # ---------------------------------------------------------------------------
 # clamp_to_page
 # ---------------------------------------------------------------------------

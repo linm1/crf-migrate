@@ -637,3 +637,87 @@ class TestCodexPrReview:
         )
         result = resolve_arrows([_arrow(head_text="Yes")], [_match()], [], target, _profile())
         assert result[0].head_match_method != "fuzzy_in_field"
+
+
+class TestInvalidParentRectGuards:
+    @pytest.mark.parametrize(
+        "bad_rect",
+        [
+            [50.0, 80.0, 250.0],
+            [],
+            [50.0, 80.0, 50.0, 100.0],
+            [float("nan"), 80.0, 250.0, 100.0],
+        ],
+    )
+    def test_resolve_arrows_skips_invalid_parent_target_rect(self, tmp_path, bad_rect):
+        target = _make_target_pdf(tmp_path / "t.pdf", [("Yes", (60.0, 95.0))])
+        match = MatchRecord(
+            annotation_id="annot-1",
+            field_id="field-1",
+            match_type="exact",
+            confidence=1.0,
+            target_rect=bad_rect,
+            target_page=1,
+            status="approved",
+        )
+        result = resolve_arrows(
+            [_arrow(head_text="Yes")],
+            [match],
+            [],
+            target,
+            _profile(),
+            annotations=[_annot()],
+        )
+        assert len(result) == 1
+        assert result[0].head_match_method == "unresolved"
+        assert result[0].head_target_rect is None
+
+    def test_rect_scale_mismatch_guards_short_and_non_finite_rects(self):
+        assert _rect_scale_mismatch([10.0, 10.0, 50.0], [0.0, 0.0, 50.0, 20.0], 0.05) is True
+        assert _rect_scale_mismatch([0.0, 0.0, 50.0, 20.0], [float("nan"), 0.0, 50.0, 20.0], 0.05) is True
+
+    def test_phase4_resolve_then_write_survives_short_target_rect(self, tmp_path):
+        from src.writer import write_annotations
+
+        target = _make_target_pdf(tmp_path / "t.pdf", [("Yes", (60.0, 95.0))])
+        output = tmp_path / "out.pdf"
+        bad_match = MatchRecord(
+            annotation_id="annot-bad",
+            field_id="field-bad",
+            match_type="manual",
+            confidence=1.0,
+            target_rect=[50.0, 80.0, 250.0],
+            target_page=1,
+            status="approved",
+        )
+        good_match = _match(
+            annotation_id="annot-good",
+            field_id="field-good",
+            target_page=1,
+            target_rect=[50.0, 80.0, 200.0, 100.0],
+        )
+        annots = [_annot("annot-bad"), _annot("annot-good")]
+        arrows = [
+            _arrow(arrow_id="arr-bad", tail_annotation_id="annot-bad", head_text="Yes"),
+            _arrow(arrow_id="arr-good", tail_annotation_id="annot-good", head_text="Yes"),
+        ]
+        profile = _profile()
+
+        arrow_matches = resolve_arrows(
+            arrows, [bad_match, good_match], [], target, profile, annotations=annots
+        )
+        report = write_annotations(
+            target,
+            output,
+            [bad_match, good_match],
+            annots,
+            profile,
+            arrows=arrows,
+            arrow_matches=arrow_matches,
+        )
+
+        assert report["written"] == 1
+        assert report["skipped"] == 1
+        assert report["invalid_rect_ids"] == ["annot-bad"]
+        assert arrow_matches[0].head_match_method == "unresolved"
+        assert arrow_matches[1].head_match_method == "fuzzy_in_field"

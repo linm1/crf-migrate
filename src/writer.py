@@ -6,6 +6,7 @@ what was written, skipped, and left unmatched.
 """
 from pathlib import Path
 
+import math
 import re
 
 import fitz  # PyMuPDF
@@ -78,6 +79,17 @@ def _normalise_font_name(raw: str) -> tuple[str, str, bool, bool]:
     return alias, pdf_name, is_bold, is_italic
 
 
+def _clamp_rgb(color: list[float] | tuple[float, ...], fallback: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Return a 3-tuple of floats clamped to [0.0, 1.0], or fallback if < 3 channels."""
+    if not color or len(color) < 3:
+        return fallback
+    return (
+        max(0.0, min(1.0, float(color[0]))),
+        max(0.0, min(1.0, float(color[1]))),
+        max(0.0, min(1.0, float(color[2]))),
+    )
+
+
 def _resolve_text_style(
     annot: AnnotationRecord,
     profile: Profile,
@@ -105,7 +117,7 @@ def _resolve_text_style(
         alias, pdf_name, is_bold, is_italic = _normalise_font_name(annot.style.font)
         fontsize = annot.style.font_size
         tc = annot.style.text_color
-        text_color = (tc[0], tc[1], tc[2]) if len(tc) >= 3 else (0.0, 0.0, 0.0)
+        text_color = _clamp_rgb(tc, (0.0, 0.0, 0.0))
         return alias, pdf_name, fontsize, text_color, is_bold, is_italic, _display_family(annot.style.font)
 
     display_family = _display_family(sd.font)
@@ -119,6 +131,16 @@ def _resolve_text_style(
         return alias, pdf_name, sd.font_size, (0.0, 1.0, 1.0), False, False, display_family
     alias, pdf_name = _BASE14_MAP[(family_bucket, False, False)]
     return alias, pdf_name, sd.font_size, (0.0, 0.0, 0.0), False, False, display_family
+
+
+def _is_valid_rect(rect: list[float]) -> bool:
+    """Return True iff rect has 4 finite coords with positive width and height."""
+    return (
+        len(rect) == 4
+        and all(math.isfinite(v) for v in rect)
+        and rect[2] > rect[0]
+        and rect[3] > rect[1]
+    )
 
 
 def write_annotations(
@@ -145,6 +167,7 @@ def write_annotations(
 
     written_ids: list[str] = []
     skipped_ids: list[str] = []
+    invalid_rect_ids: list[str] = []
     placed_rects: dict[str, list[float]] = {}
 
     for match in matches:
@@ -156,6 +179,10 @@ def write_annotations(
             page_index = match.target_page - 1
             if match.target_page <= 0 or page_index >= doc.page_count:
                 skipped_ids.append(match.annotation_id)
+                continue
+            if not _is_valid_rect(match.target_rect):
+                skipped_ids.append(match.annotation_id)
+                invalid_rect_ids.append(match.annotation_id)
                 continue
             page = doc[page_index]
             _write_single_annotation(page, match.target_rect, annot, profile, doc)
@@ -176,7 +203,7 @@ def write_annotations(
     doc.save(str(output_pdf_path), garbage=4, deflate=True)
     doc.close()
 
-    report = build_qc_report(matches, written_ids, skipped_ids)
+    report = build_qc_report(matches, written_ids, skipped_ids, invalid_rect_ids)
     report.update(arrow_report)
     return report
 
@@ -185,6 +212,7 @@ def build_qc_report(
     matches: list[MatchRecord],
     written_ids: list[str],
     skipped_ids: list[str],
+    invalid_rect_ids: list[str] | None = None,
 ) -> dict:
     """Construct the qc_report dict from match results."""
     counts_by_type: dict[str, int] = {}
@@ -195,6 +223,7 @@ def build_qc_report(
         "total_matches": len(matches),
         "written": len(written_ids),
         "skipped": len(skipped_ids),
+        "invalid_rect_ids": list(invalid_rect_ids or []),
         "counts_by_match_type": counts_by_type,
         "unmatched_annotation_ids": [
             m.annotation_id for m in matches if m.match_type == "unmatched"
@@ -293,7 +322,25 @@ def _pdf_string_escape(s: str) -> str:
 
 
 def _xml_escape(s: str) -> str:
-    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return (
+        s.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&#39;")
+    )
+
+
+def _css_single_quoted_escape(s: str) -> str:
+    """Escape a font family name for use inside a CSS single-quoted string ('...')."""
+    return (
+        s.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\r", "")
+        .replace("\n", "")
+        .replace("\f", "")
+        .replace("\x00", "")
+    )
 
 
 def _build_rc(
@@ -308,12 +355,13 @@ def _build_rc(
     AP regeneration. Structurally identical to the validated diagnostic prototype
     (tests/fixtures/generate_kofax_rc_variant.py:_build_rc).
     """
-    style_parts = [f"font-size:{size:.2f}pt", f"font-family:'{_xml_escape(family)}'"]
+    css_family = _css_single_quoted_escape(family)
+    style_parts = [f"font-size:{size:.2f}pt", f"font-family:'{_xml_escape(css_family)}'"]
     if is_bold:
         style_parts.append("font-weight:bold")
     if is_italic:
         style_parts.append("font-style:italic")
-    r, g, b = (round(c * 255) for c in text_color)
+    r, g, b = (max(0, min(255, round(c * 255))) for c in text_color)
     style_parts.append(f"color:#{r:02X}{g:02X}{b:02X}")
     style = ";".join(style_parts)
     return (
@@ -325,7 +373,8 @@ def _build_rc(
 
 
 def _build_ds(family: str, size: float) -> str:
-    return f"text-decoration:;font-size:{size:.2f}pt;font-family:'{family}'"
+    safe_family = _css_single_quoted_escape(family)
+    return f"text-decoration:;font-size:{size:.2f}pt;font-family:'{safe_family}'"
 
 
 def _write_rc_ds(
@@ -389,11 +438,9 @@ def _write_single_annotation(
     fill color and the border color on viewer re-render.
     """
     alias, pdf_name, fontsize, text_color, is_bold, is_italic, display_family = _resolve_text_style(annot, profile)
-    fill_src = annot.style.fill_color
-    fill = (fill_src[0], fill_src[1], fill_src[2]) if fill_src and len(fill_src) >= 3 else _FALLBACK_FILL
+    fill = _clamp_rgb(annot.style.fill_color, _FALLBACK_FILL)
     style = annot.style
-    bc_src = annot.style.border_color
-    border_color = (bc_src[0], bc_src[1], bc_src[2]) if bc_src and len(bc_src) >= 3 else (0.0, 0.0, 0.0)
+    border_color = _clamp_rgb(annot.style.border_color, (0.0, 0.0, 0.0))
     rect = fitz.Rect(target_rect)
 
     a = page.add_freetext_annot(

@@ -6,14 +6,13 @@ Four cascading passes:
   3. Fuzzy cross-form — rapidfuzz token_sort_ratio across all forms
   4. Position fallback — coordinate scaling; domain_label uses absolute position
 
-Passes 2 and 3 use bipartite (optimal) matching via scipy.optimize.linear_sum_assignment
-when scipy is available, falling back to greedy iteration otherwise.
+Passes 2 and 3 use bipartite (optimal) matching: an exact, deterministic
+maximum-weight assignment implemented here in NumPy.
 """
 from __future__ import annotations
 
 import math
-import warnings
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import fitz  # PyMuPDF
@@ -23,12 +22,6 @@ from rapidfuzz import fuzz
 from src.models import AnnotationRecord, ArrowMatch, ArrowRecord, FieldRecord, MatchRecord
 from src.pdf_utils import get_text_blocks
 from src.profile_models import Profile
-
-try:
-    from scipy.optimize import linear_sum_assignment as _lsa
-    _SCIPY_AVAILABLE = True
-except (ImportError, TypeError):
-    _SCIPY_AVAILABLE = False
 
 _norm = lambda s: s.strip().lower()  # noqa: E731
 
@@ -160,16 +153,41 @@ def _is_oob(rect: list[float], page_w: float, page_h: float) -> bool:
     return rect[0] < 0 or rect[1] < 0 or rect[2] > page_w or rect[3] > page_h
 
 
+def _is_finite_rect4(rect: list[float]) -> bool:
+    """Return True iff rect has 4 finite coordinates."""
+    return len(rect) == 4 and all(math.isfinite(v) for v in rect)
+
+
+def _is_valid_rect(rect: list[float]) -> bool:
+    """Return True iff rect has 4 finite coords with positive width and height."""
+    return _is_finite_rect4(rect) and rect[2] > rect[0] and rect[3] > rect[1]
+
+
+def _shift_interval(lo: float, hi: float, limit: float) -> tuple[float, float]:
+    """Move [lo, hi] into [0, limit], keeping its length unless it exceeds limit.
+
+    Empty or inverted intervals have no length to keep, so each end is clamped.
+    """
+    span = hi - lo
+    if span <= 0:
+        return max(0.0, min(lo, limit)), max(0.0, min(hi, limit))
+    if span >= limit:
+        return 0.0, limit
+    if lo < 0.0:
+        return 0.0, span
+    if hi > limit:
+        return limit - span, limit
+    return lo, hi
+
+
 def _clamp_to_page(
     rect: list[float], page_w: float, page_h: float
 ) -> tuple[list[float], bool]:
-    """Clamp rect to [0, page_w] x [0, page_h]. Returns (clamped_rect, was_adjusted)."""
+    """Shift rect into [0, page_w] x [0, page_h]. Returns (clamped_rect, was_adjusted)."""
     if page_w <= 0 or page_h <= 0:
         return rect, False
-    x0 = max(0.0, min(rect[0], page_w))
-    y0 = max(0.0, min(rect[1], page_h))
-    x1 = max(0.0, min(rect[2], page_w))
-    y1 = max(0.0, min(rect[3], page_h))
+    x0, x1 = _shift_interval(rect[0], rect[2], page_w)
+    y0, y1 = _shift_interval(rect[1], rect[3], page_h)
     clamped = [x0, y0, x1, y1]
     was_adjusted = bool(x0 != rect[0] or y0 != rect[1] or x1 != rect[2] or y1 != rect[3])
     return clamped, was_adjusted
@@ -203,7 +221,7 @@ def _apply_placement_guard(
         if peers:
             leftmost = min(peers, key=lambda f: f.rect[0])
             fb = list(leftmost.rect)
-            if annot_rect is not None:
+            if annot_rect is not None and _is_finite_rect4(annot_rect):
                 w = abs(annot_rect[2] - annot_rect[0])
                 h = abs(annot_rect[3] - annot_rect[1])
                 target_rect = [fb[0], fb[1], fb[0] + w, fb[1] + h]
@@ -221,6 +239,8 @@ def _check_dim_guard(
     threshold: float = 2.0,
 ) -> bool:
     """Return True if final rect dimensions deviate more than threshold× from source."""
+    if not (_is_finite_rect4(annot_rect) and _is_finite_rect4(final_rect)):
+        return False
     src_w = abs(annot_rect[2] - annot_rect[0])
     src_h = abs(annot_rect[3] - annot_rect[1])
     dst_w = abs(final_rect[2] - final_rect[0])
@@ -230,6 +250,30 @@ def _check_dim_guard(
     if src_h > 0 and (dst_h / src_h > threshold or dst_h / src_h < 1.0 / threshold):
         return True
     return False
+
+
+def place_annotation(
+    annot: AnnotationRecord,
+    field: FieldRecord,
+    all_fields: list[FieldRecord],
+) -> tuple[list[float], bool]:
+    """Return (target_rect, was_adjusted) for placing annot against field.
+
+    The one placement rule shared by the matching passes and manual re-pair:
+    anchor offset (or field.rect without an anchor), OOB guard, dimension guard.
+    """
+    annot_rect = list(annot.rect)
+    anchor_rect = list(annot.anchor_rect) if annot.anchor_rect else None
+    raw_rect = (
+        _apply_anchor_offset(annot_rect, anchor_rect, list(field.rect))
+        if anchor_rect is not None and _is_finite_rect4(annot_rect) and _is_finite_rect4(anchor_rect)
+        else list(field.rect)
+    )
+    final_rect, adjusted = _apply_placement_guard(raw_rect, field, all_fields, annot_rect=annot_rect)
+    return final_rect, adjusted or _check_dim_guard(final_rect, annot_rect)
+
+
+_place_annotation = place_annotation
 
 
 # ---------------------------------------------------------------------------
@@ -265,7 +309,7 @@ def _visit_match(a: str, b: str) -> float:
     return 0.0
 
 
-def _adjusted_score(annot: AnnotationRecord, field: FieldRecord, visit_boost: float) -> float:
+def compute_fuzzy_score(annot: AnnotationRecord, field: FieldRecord, visit_boost: float) -> float:
     """Return raw fuzzy score (0-100) plus optional visit boost.
 
     Lowercases both sides before scoring: rapidfuzz.token_sort_ratio is
@@ -278,6 +322,92 @@ def _adjusted_score(annot: AnnotationRecord, field: FieldRecord, visit_boost: fl
     return raw + boost
 
 
+def _adjusted_score(annot: AnnotationRecord, field: FieldRecord, visit_boost: float) -> float:
+    """Backwards-compatible alias for compute_fuzzy_score."""
+    return compute_fuzzy_score(annot, field, visit_boost)
+
+
+def _min_cost_assignment(cost: np.ndarray) -> list[int]:
+    """Exact Hungarian method for an m x n cost matrix with m <= n.
+
+    Returns the column assigned to each row, minimising total cost. Shortest
+    augmenting paths with dual potentials, O(m^2 * n). Index 0 of p/u/v is a
+    virtual root, so rows and columns are 1-based inside. Ties go to the lowest
+    free column, else the lowest column, so the result is deterministic.
+    """
+    m, n = cost.shape
+    u = np.zeros(m + 1)
+    v = np.zeros(n + 1)
+    p = np.zeros(n + 1, dtype=int)  # p[col] = row holding it, 0 if free
+    way = np.zeros(n + 1, dtype=int)  # previous column on the augmenting path
+    for i in range(1, m + 1):
+        p[0] = i
+        j0 = 0
+        minv = np.full(n + 1, np.inf)
+        used = np.zeros(n + 1, dtype=bool)
+        while p[j0]:
+            used[j0] = True
+            i0 = p[j0]
+            reduced = cost[i0 - 1] - u[i0] - v[1:]
+            better = ~used[1:] & (reduced < minv[1:])
+            minv[1:][better] = reduced[better]
+            way[1:][better] = j0
+            j0 = int(np.argmin(np.where(used, np.inf, minv)))
+            delta = minv[j0]
+            if p[j0]:  # a free column tied for the minimum ends the path now
+                free = np.flatnonzero((minv == delta) & ~used & (p == 0))
+                if free.size:
+                    j0 = int(free[0])
+            u[p[used]] += delta
+            v[used] -= delta
+            minv[~used] -= delta
+        while j0:
+            p[j0] = p[way[j0]]
+            j0 = way[j0]
+    assigned = [0] * m
+    for j in range(1, n + 1):
+        if p[j]:
+            assigned[p[j] - 1] = j - 1
+    return assigned
+
+
+def _exact_max_weight_assignment(
+    matrix: np.ndarray, threshold_pct: float
+) -> list[tuple[int, int, float]]:
+    """Return (row, col, score) pairs of maximum total score, sorted by row.
+
+    Only cells >= threshold_pct can be paired. Each connected component of
+    that bipartite graph is solved on its own, so unrelated blocks stay small.
+    Scores must be non-negative.
+    """
+    edges = matrix >= threshold_pct
+    weights = np.where(edges, matrix, 0.0)
+    unseen = edges.any(axis=1)
+    results: list[tuple[int, int, float]] = []
+    while unseen.any():
+        rows = np.zeros(len(unseen), dtype=bool)
+        rows[np.argmax(unseen)] = True
+        while True:  # breadth-first growth of the component
+            cols = edges[rows].any(axis=0)
+            grown = edges[:, cols].any(axis=1)
+            if np.array_equal(grown, rows):
+                break
+            rows = grown
+        unseen &= ~rows
+
+        row_ids, col_ids = np.flatnonzero(rows), np.flatnonzero(cols)
+        block = weights[np.ix_(row_ids, col_ids)]
+        transposed = len(row_ids) > len(col_ids)
+        if transposed:
+            block = block.T
+        for a, b in enumerate(_min_cost_assignment(block.max() - block)):
+            i, j = (b, a) if transposed else (a, b)
+            r, c = row_ids[i], col_ids[j]
+            if edges[r, c]:
+                results.append((int(r), int(c), float(matrix[r, c])))
+    return sorted(results)
+
+
 def _bipartite_assign(
     annots: list[AnnotationRecord],
     fields: list[FieldRecord],
@@ -286,8 +416,6 @@ def _bipartite_assign(
 ) -> list[tuple[int, int, float]]:
     """Return (annot_idx, field_idx, score) pairs via optimal bipartite matching.
 
-    Uses scipy.optimize.linear_sum_assignment when available; falls back to
-    greedy iteration and emits RuntimeWarning when scipy is absent.
     Cells where score < threshold are zeroed out; if the matrix is all-zero
     the function returns early to avoid spurious zero-score assignments.
     """
@@ -305,32 +433,7 @@ def _bipartite_assign(
     if matrix.max() == 0.0:
         return []
 
-    if _SCIPY_AVAILABLE:
-        row_ind, col_ind = _lsa(-matrix)
-        return [
-            (int(r), int(c), float(matrix[r, c]))
-            for r, c in zip(row_ind, col_ind)
-            if matrix[r, c] >= threshold_pct
-        ]
-
-    # Greedy fallback — emits a warning so callers know scipy is missing
-    warnings.warn(
-        "scipy is not available; falling back to greedy matching in fuzzy passes.",
-        RuntimeWarning,
-        stacklevel=4,
-    )
-    used_fields: set[int] = set()
-    results = []
-    for i in range(m):
-        best_j, best_score = -1, -1.0
-        for j in range(n):
-            if j not in used_fields and matrix[i, j] > best_score:
-                best_score = matrix[i, j]
-                best_j = j
-        if best_j >= 0 and best_score >= threshold_pct:
-            results.append((i, best_j, best_score))
-            used_fields.add(best_j)
-    return results
+    return _exact_max_weight_assignment(matrix, threshold_pct)
 
 
 def _prox_assign(annots, candidate_fields, results, unmatched_annot_ids, emit_fn, row_y_fn):
@@ -436,16 +539,7 @@ def _exact_pass(
     )
 
     def _emit_match(annot: AnnotationRecord, field: FieldRecord) -> MatchRecord:
-        annot_rect = list(annot.rect)
-        final_rect, placement_adjusted = _apply_placement_guard(
-            _apply_anchor_offset(annot_rect, annot.anchor_rect, list(field.rect))
-            if annot.anchor_rect
-            else list(field.rect),
-            field,
-            fields,
-            annot_rect=annot_rect,
-        )
-        placement_adjusted = placement_adjusted or _check_dim_guard(final_rect, annot_rect)
+        final_rect, placement_adjusted = _place_annotation(annot, field, fields)
         return MatchRecord(
             annotation_id=annot.id,
             field_id=field.id,
@@ -824,14 +918,7 @@ def _fuzzy_same_form_pass(
             pairs = _bipartite_assign(grp_annots, grp_fields, _score, threshold_pct)
             for ai, fi, score in pairs:
                 annot, field = grp_annots[ai], grp_fields[fi]
-                annot_rect = list(annot.rect)
-                raw_rect = (
-                    _apply_anchor_offset(annot_rect, annot.anchor_rect, list(field.rect))
-                    if annot.anchor_rect
-                    else list(field.rect)
-                )
-                final_rect, placement_adjusted = _apply_placement_guard(raw_rect, field, fields, annot_rect=annot_rect)
-                placement_adjusted = placement_adjusted or _check_dim_guard(final_rect, annot_rect)
+                final_rect, placement_adjusted = _place_annotation(annot, field, fields)
                 results.append(MatchRecord(
                     annotation_id=annot.id,
                     field_id=field.id,
@@ -869,14 +956,7 @@ def _fuzzy_same_form_pass(
             pairs = _bipartite_assign(grp_annots, grp_fields, _score, threshold_pct)
             for ai, fi, score in pairs:
                 annot, field = grp_annots[ai], grp_fields[fi]
-                annot_rect = list(annot.rect)
-                raw_rect = (
-                    _apply_anchor_offset(annot_rect, annot.anchor_rect, list(field.rect))
-                    if annot.anchor_rect
-                    else list(field.rect)
-                )
-                final_rect, placement_adjusted = _apply_placement_guard(raw_rect, field, fields, annot_rect=annot_rect)
-                placement_adjusted = placement_adjusted or _check_dim_guard(final_rect, annot_rect)
+                final_rect, placement_adjusted = _place_annotation(annot, field, fields)
                 results.append(MatchRecord(
                     annotation_id=annot.id,
                     field_id=field.id,
@@ -913,14 +993,7 @@ def _fuzzy_cross_form_pass(
     results: list[MatchRecord] = []
     for ai, fi, score in pairs:
         annot, field = eligible_annots[ai], eligible_fields[fi]
-        annot_rect = list(annot.rect)
-        raw_rect = (
-            _apply_anchor_offset(annot_rect, annot.anchor_rect, list(field.rect))
-            if annot.anchor_rect
-            else list(field.rect)
-        )
-        final_rect, placement_adjusted = _apply_placement_guard(raw_rect, field, fields, annot_rect=annot_rect)
-        placement_adjusted = placement_adjusted or _check_dim_guard(final_rect, annot_rect)
+        final_rect, placement_adjusted = _place_annotation(annot, field, fields)
         results.append(MatchRecord(
             annotation_id=annot.id,
             field_id=field.id,
@@ -1014,7 +1087,8 @@ def match_annotations(
 ) -> list[MatchRecord]:
     """Match source annotations to target fields via 4 cascading passes.
 
-    Returns a list of MatchRecord sorted by original annotation order.
+    Returns a list of MatchRecord sorted by original annotation order,
+    exactly one per annotation. Raises ValueError on duplicate annotation ids.
 
     source_form_clusters / target_form_clusters override the default
     contiguity-derived visit clustering. Pass TOC-derived clusters (via
@@ -1024,6 +1098,9 @@ def match_annotations(
     """
     if not annotations:
         return []
+    duplicates = sorted(i for i, n in Counter(a.id for a in annotations).items() if n > 1)
+    if duplicates:
+        raise ValueError(f"Duplicate annotation id(s): {', '.join(duplicates)}")
 
     config = profile.matching_config
     visit_boost = config.visit_boost
@@ -1071,6 +1148,7 @@ def apply_manual_match(
     field_id: str,
     target_rect: list[float],
     target_page: int,
+    placement_adjusted: bool = False,
 ) -> list[MatchRecord]:
     """Return a new list with the specified annotation updated to a manual match.
 
@@ -1090,7 +1168,7 @@ def apply_manual_match(
             "target_rect": target_rect,
             "target_page": target_page,
             "status": "approved",
-            "placement_adjusted": False,
+            "placement_adjusted": placement_adjusted,
         }
     )
     return updated
@@ -1111,20 +1189,11 @@ def compute_target_rect(
 ) -> list[float]:
     """Compute and guard-apply the target_rect for a manual re-pair.
 
-    Replicates the same logic used by fuzzy passes:
-    - If annot has anchor_rect: apply anchor offset onto field.rect
-    - Otherwise: use field.rect directly
-    - Always apply OOB guard + page clamp via _apply_placement_guard
+    Same placement as the matching passes (see place_annotation).
 
     Returns the final [x0, y0, x1, y1] rect.
     """
-    raw_rect = (
-        _apply_anchor_offset(list(annot.rect), annot.anchor_rect, list(field.rect))
-        if annot.anchor_rect
-        else list(field.rect)
-    )
-    final_rect, _ = _apply_placement_guard(raw_rect, field, all_fields)
-    return final_rect
+    return place_annotation(annot, field, all_fields)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -1200,6 +1269,8 @@ def _rect_scale_mismatch(
     A degenerate or inverted source rect (zero/negative width or height) makes
     the scale ratio uncomputable — treated as a mismatch (defer to B) rather
     than silently trusting the transform on an unverifiable rect."""
+    if not (_is_finite_rect4(source_rect) and _is_finite_rect4(target_rect)):
+        return True
     sw = source_rect[2] - source_rect[0]
     sh = source_rect[3] - source_rect[1]
     if sw <= 0 or sh <= 0:
@@ -1476,6 +1547,10 @@ def resolve_arrows(
         if parent_match is None or (
             parent_match.field_id is None and parent_match.match_type != "position_only"
         ):
+            results.append(_unresolved_arrow_match(arrow.arrow_id))
+            continue
+
+        if not _is_valid_rect(parent_match.target_rect):
             results.append(_unresolved_arrow_match(arrow.arrow_id))
             continue
 

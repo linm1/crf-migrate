@@ -191,13 +191,14 @@ def hybrid_endpoint_placement(
         (x, y) — the placed endpoint on or near the target box edge.
     """
     tol = size_similarity_tolerance
-    sw = (source_box[2] - source_box[0]) or 1.0   # avoid zero-division
-    sh = (source_box[3] - source_box[1]) or 1.0
+    sw = source_box[2] - source_box[0]
+    sh = source_box[3] - source_box[1]
     tw = target_box[2] - target_box[0]
     th = target_box[3] - target_box[1]
 
     size_ok = (
-        (1.0 - tol) <= (tw / sw) <= (1.0 + tol)
+        sw > 0 and sh > 0 and tw > 0 and th > 0
+        and (1.0 - tol) <= (tw / sw) <= (1.0 + tol)
         and (1.0 - tol) <= (th / sh) <= (1.0 + tol)
     )
 

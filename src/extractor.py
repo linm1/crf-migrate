@@ -4,6 +4,7 @@ Uses PyMuPDF (fitz) for annotation extraction and the configured rule engine
 for classification, form name extraction, and visit detection.
 """
 import hashlib
+import html
 import re
 import uuid
 import warnings
@@ -33,7 +34,10 @@ _RC_COLOR_DECL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _RC_STYLE_ATTR_PATTERN = re.compile(r'style\s*=\s*"([^"]*)"', re.IGNORECASE)
-_RC_FONT_FAMILY_DECL_PATTERN = re.compile(r"font-family\s*:\s*([^;]+)", re.IGNORECASE)
+_RC_FONT_FAMILY_DECL_PATTERN = re.compile(
+    r"font-family\s*:\s*(?:'((?:\\.|[^'\\])*)'|\"((?:\\.|[^\"\\])*)\"|([^;,]+))",
+    re.IGNORECASE,
+)
 _RC_FONT_SIZE_DECL_PATTERN = re.compile(r"font-size\s*:\s*(\d+(?:\.\d+)?)pt", re.IGNORECASE)
 _RC_FONT_WEIGHT_DECL_PATTERN = re.compile(r"font-weight\s*:\s*([^;\s]+)", re.IGNORECASE)
 _RC_FONT_STYLE_DECL_PATTERN = re.compile(r"font-style\s*:\s*([^;\s]+)", re.IGNORECASE)
@@ -457,12 +461,19 @@ def _parse_richtext_typography(raw_rc: str) -> tuple[str | None, float | None, b
     is_italic: bool = False
 
     for style_match in _RC_STYLE_ATTR_PATTERN.finditer(raw_rc):
-        style_text = style_match.group(1)
+        style_text = html.unescape(style_match.group(1))
 
         family_match = _RC_FONT_FAMILY_DECL_PATTERN.search(style_text)
         if family_match:
-            raw_families = family_match.group(1)
-            first_family = raw_families.split(",")[0].strip().strip("'\"")
+            quoted = (
+                family_match.group(1)
+                if family_match.group(1) is not None
+                else family_match.group(2)
+            )
+            if quoted is not None:
+                first_family = re.sub(r"\\(.)", r"\1", quoted).strip()
+            else:
+                first_family = family_match.group(3).strip().strip("'\"")
             if first_family:
                 font_family = first_family
 
@@ -748,6 +759,16 @@ def _dedup_arrows(
     extra keys the caller wants carried through (e.g. "annot", "line_ends").
     Keeps the first occurrence in document order; later duplicates are
     dropped and logged to qc_issues.
+
+    Known order-dependence & non-transitivity boundary:
+    ``is_duplicate_arrow`` compares per-coordinate vertex distance against
+    ``vertex_tolerance_pt`` (L_infinity <= tol), which is NOT a transitive
+    equivalence relation. For three arrows A, B, C spaced at 0.6pt with
+    tol=0.75pt (A~B and B~C, but not A~C), greedy document-order scanning
+    keeps [A, C] when presented as [A, B, C] (A survives, B is dropped as a
+    dup of A, C does not match A so C survives), whereas [B, A, C] keeps [B].
+    Document-order first-winner selection is preserved intentionally so
+    extraction matches PDF annotation order deterministically.
     """
     kept: list[dict] = []
     for candidate in candidates:
