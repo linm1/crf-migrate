@@ -71,3 +71,6 @@ nul
 
 # unknowns report
 unknowns/
+
+# Benchmark golden snapshots (may contain confidential session artifacts)
+bench/.golden/
