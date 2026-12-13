@@ -14,7 +14,8 @@ from ui.phase2_review import render_phase2
 from ui.phase3_review import render_phase3
 from ui.phase4_review import render_phase4
 from ui.profile_editor import render_profile_editor
-from ui.theme import inject_theme, render_theme_toggle
+from ui.settings import is_settings_open, load_saved_theme, render_settings_button, render_settings_drawer
+from ui.theme import inject_theme
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -50,6 +51,7 @@ st.set_page_config(
 # Design system CSS injection
 # ---------------------------------------------------------------------------
 
+load_saved_theme()  # before inject_theme, so a reload paints the saved theme from the first run
 inject_theme()
 
 # ---------------------------------------------------------------------------
@@ -151,17 +153,21 @@ def _init_session_state() -> None:
 
 def _render_sidebar() -> None:
     with st.sidebar:
+        if is_settings_open():
+            render_settings_drawer(SESSION_BASE)
+            return
         import base64
         with open("assets/icon.png", "rb") as _f:
             _icon_b64 = base64.b64encode(_f.read()).decode()
-        st.markdown(
-            f"""<div class="ui-brand">
-            <img src="data:image/png;base64,{_icon_b64}" alt="" />
-            <span>CRF-MIGRATE</span>
-            </div>""",
-            unsafe_allow_html=True,
-        )
-        render_theme_toggle()
+        with st.container(key="brand_row", horizontal=True, vertical_alignment="center"):
+            st.markdown(
+                f"""<div class="ui-brand">
+                <img src="data:image/png;base64,{_icon_b64}" alt="" />
+                <span>CRF-MIGRATE</span>
+                </div>""",
+                unsafe_allow_html=True,
+            )
+            render_settings_button()
         st.divider()
 
         phases = st.session_state.get("phases_complete", {})
