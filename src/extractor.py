@@ -1,15 +1,17 @@
 """Phase 1: Extract SDTM annotations from source aCRF PDF.
 
-Uses PyMuPDF (fitz) for annotation extraction and the configured rule engine
-for classification, form name extraction, and visit detection.
+PyMuPDF does the extraction; the configured rule engine does classification,
+form name extraction and visit detection.
 """
+import functools
 import hashlib
 import html
 import math
 import re
 import uuid
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import fitz  # PyMuPDF
@@ -20,7 +22,6 @@ from src.models import AnnotationRecord, ArrowRecord, ArrowStyle, FieldRecord, S
 from src.pdf_utils import (
     PreparedLabels,
     find_nearest_label_prepared,
-    get_annotation_rects,
     get_text_blocks,
     make_clean_page,
     open_clean_copy,
@@ -66,6 +67,29 @@ _DEDUP_HIGH_OVERLAP_IOU = 0.95
 _DEDUP_HIGH_OVERLAP_SMALLER_COVERAGE = 0.96
 
 
+@contextmanager
+def _clean_block_reader(pdf_path: Path) -> Iterator[Callable[[int], list[TextBlock]]]:
+    """Yield page_index -> annotation-free text blocks.
+
+    The throwaway copy is opened on first use only and closed on exit; the last
+    page read is cached.
+    """
+    clean_doc: fitz.Document | None = None
+
+    @functools.lru_cache(maxsize=1)
+    def read(page_index: int) -> list[TextBlock]:
+        nonlocal clean_doc
+        if clean_doc is None:
+            clean_doc = open_clean_copy(pdf_path)
+        return _clean_blocks(clean_doc, page_index)
+
+    try:
+        yield read
+    finally:
+        if clean_doc is not None:
+            clean_doc.close()
+
+
 def extract_annotations(
     pdf_path: Path,
     profile: Profile,
@@ -73,29 +97,23 @@ def extract_annotations(
 ) -> list[AnnotationRecord]:
     """Extract and classify all SDTM annotations from a source aCRF PDF.
 
-    Opens pdf_path, iterates every page, and processes each annotation through
-    the annotation filter and rule engine.  Returns a list of AnnotationRecord,
-    excluding annotations that the rule engine classifies as '_exclude' or that
-    the annotation_filter rejects.
+    Annotations rejected by the annotation_filter or classified '_exclude' are
+    left out; duplicates are removed.
     """
     doc = fitz.open(str(pdf_path))
-    clean_doc: fitz.Document | None = None
     try:
         records: list[AnnotationRecord] = []
-        for page_index in range(doc.page_count):
-            page = doc[page_index]
-            annots = _filtered_annots(page, profile)
-            if not annots:
-                continue
-            if clean_doc is None:
-                clean_doc = open_clean_copy(pdf_path)
-            records.extend(_page_records(
-                page, page_index + 1, annots, _clean_blocks(clean_doc, page_index),
-                profile, rule_engine,
-            ))
+        with _clean_block_reader(pdf_path) as clean_blocks:
+            for page_index in range(doc.page_count):
+                page = doc[page_index]
+                annots = _filtered_annots(page, profile)
+                if not annots:
+                    continue
+                records.extend(_page_records(
+                    page, page_index + 1, annots, clean_blocks(page_index),
+                    profile, rule_engine,
+                ))
     finally:
-        if clean_doc is not None:
-            clean_doc.close()
         doc.close()
     return _dedup_annotations(records)
 
@@ -111,7 +129,6 @@ def extract_source_pdf(
     extract_annotations, field_parser.extract_fields and extract_arrows.
     """
     doc = fitz.open(str(pdf_path))
-    clean_doc: fitz.Document | None = None
     af = profile.annotation_filter
     arrows_enabled = profile.arrows.enabled
 
@@ -121,87 +138,51 @@ def extract_source_pdf(
         arrows: list[ArrowRecord] = []
         qc_issues: list[str] = []
 
-        for page_index in range(doc.page_count):
-            page = doc[page_index]
-            page_num = page_index + 1
+        with _clean_block_reader(pdf_path) as clean_blocks:
+            for page_index in range(doc.page_count):
+                page = doc[page_index]
+                page_num = page_index + 1
 
-            ft_annot_rects: list[fitz.Rect] = []
-            line_annots: list[fitz.Annot] = []
-            filtered_annots: list[fitz.Annot] = []
-            for annot in page.annots():
-                annot_type = annot.type
-                subtype = annot_type[1] if annot_type else ""
-                if subtype.lower() == "freetext":
-                    ft_annot_rects.append(annot.rect)
-                if arrows_enabled and annot_type and annot_type[0] == _LINE_ANNOT_TYPE_CODE:
-                    line_annots.append(annot)
-                if _keep_annot(annot, subtype, af):
-                    filtered_annots.append(annot)
+                ft_annot_rects: list[fitz.Rect] = []
+                line_annots: list[fitz.Annot] = []
+                filtered_annots: list[fitz.Annot] = []
+                for annot in page.annots():
+                    annot_type = annot.type
+                    subtype = annot_type[1] if annot_type else ""
+                    if subtype.lower() == "freetext":
+                        ft_annot_rects.append(annot.rect)
+                    if arrows_enabled and annot_type and annot_type[0] == _LINE_ANNOT_TYPE_CODE:
+                        line_annots.append(annot)
+                    if _keep_annot(annot, subtype, af):
+                        filtered_annots.append(annot)
 
-            page_blocks: list[list[TextBlock]] = []
+                page_recs: list[AnnotationRecord] = []
+                if filtered_annots:
+                    page_recs = _dedup_annotations(_page_records(
+                        page, page_num, filtered_annots, clean_blocks(page_index),
+                        profile, rule_engine,
+                    ))
+                    annotations.extend(page_recs)
 
-            def get_page_clean_blocks(
-                idx: int = page_index,
-                cache: list[list[TextBlock]] = page_blocks,
-            ) -> list[TextBlock]:
-                nonlocal clean_doc
-                if not cache:
-                    if clean_doc is None:
-                        clean_doc = open_clean_copy(pdf_path)
-                    cache.append(_clean_blocks(clean_doc, idx))
-                return cache[0]
-
-            if filtered_annots:
-                page_recs = _dedup_annotations(_page_records(
-                    page, page_num, filtered_annots, get_page_clean_blocks(), profile, rule_engine
+                src_fields.extend(field_parser._process_page(
+                    page, page_num, profile, rule_engine, ft_annot_rects=ft_annot_rects,
                 ))
-                annotations.extend(page_recs)
-            else:
-                page_recs = []
 
-            src_fields.extend(field_parser._process_page(
-                page, page_num, profile, rule_engine, ft_annot_rects=ft_annot_rects,
-            ))
-
-            if line_annots:
-                page_arrows, page_issues = _extract_page_arrows(
-                    page_num, line_annots, page_recs, profile, get_page_clean_blocks
-                )
-                arrows.extend(page_arrows)
-                qc_issues.extend(page_issues)
+                if line_annots:
+                    page_arrows, page_issues = _extract_page_arrows(
+                        page_num, line_annots, page_recs, profile,
+                        functools.partial(clean_blocks, page_index),
+                    )
+                    arrows.extend(page_arrows)
+                    qc_issues.extend(page_issues)
     finally:
-        if clean_doc is not None:
-            clean_doc.close()
         doc.close()
     return annotations, src_fields, arrows, qc_issues
 
 
-def get_page_text_blocks(pdf_path: Path, page_num: int) -> list[TextBlock]:
-    """Return annotation-free text blocks for one page of a PDF.
-
-    Opens pdf_path, creates a temporary annotation-free copy of the requested
-    page, and returns the extracted text blocks. Intended for the UI to preview
-    the clean CRF text used for form-name and anchor-text extraction.
-
-    Args:
-        pdf_path: Path to the source PDF.
-        page_num: 1-based page number.
-    """
-    doc = fitz.open(str(pdf_path))
-    try:
-        page = doc[page_num - 1]
-        temp_doc, clean_page = make_clean_page(page)
-        try:
-            return get_text_blocks(clean_page)
-        finally:
-            temp_doc.close()
-    finally:
-        doc.close()
-
-
-def _make_clean_page(page: fitz.Page) -> tuple[fitz.Document, fitz.Page]:
-    """Delegate to pdf_utils.make_clean_page (kept for backwards compatibility)."""
-    return make_clean_page(page)
+# Aliases: imported by tests.
+_make_clean_page = make_clean_page
+_get_text_blocks = get_text_blocks
 
 
 def _clean_blocks(clean_doc: fitz.Document, page_index: int) -> list[TextBlock]:
@@ -573,11 +554,8 @@ def _parse_richtext_color(raw_rc: str) -> list[float] | None:
 def _parse_richtext_typography(raw_rc: str) -> tuple[str | None, float | None, bool, bool]:
     """Return (font_family, font_size_pt, is_bold, is_italic) from RC XHTML CSS.
 
-    Reads cascading CSS from <body style="..."> and <span style="..."> elements
-    in document order. The LAST declaration wins (CSS cascade, matches existing
-    _parse_richtext_color contract).
-
-    Returns (None, None, False, False) when no recognisable typography exists.
+    style="..." attributes are read in document order and the LAST declaration wins
+    (CSS cascade, as in _parse_richtext_color). Absent values are None/False.
     """
     font_family: str | None = None
     font_size: float | None = None
@@ -626,19 +604,23 @@ def _parse_richtext_typography(raw_rc: str) -> tuple[str | None, float | None, b
     return font_family, font_size, is_bold, is_italic
 
 
-def _parse_style(annot: fitz.Annot, profile: Profile) -> StyleInfo:
-    """Extract font and color styling from annotation DA string with profile defaults.
+def _xref_str(doc: fitz.Document, xref: int, key: str) -> str:
+    """Return an annotation dict entry as a string, "" when absent or unreadable."""
+    try:
+        _, value = doc.xref_get_key(xref, key)
+    except Exception:
+        return ""
+    return value if value and value != "null" else ""
 
-    For FreeText annotations in PyMuPDF:
-    - The DA (default appearance) string lives in the xref as key "DA", not in
-      annot.info["da"] (which is always empty). We read it from the xref directly.
-        - Rich-text FreeText annotations can store the visible text color in the "RC"
-            XHTML payload while leaving DA at a stale fallback color. Prefer RC color
-            when present, then fall back to DA.
-    - The box background/fill color is stored in the PDF "C" key and exposed by
-      PyMuPDF as annot.colors["stroke"]. annot.colors["fill"] is always empty for
-      FreeText annotations and should not be used.
-    - Border color per SDTM guideline is always black; border width/dashes come
+
+def _parse_style(annot: fitz.Annot, profile: Profile) -> StyleInfo:
+    """Extract font and color styling from the annotation, with profile defaults.
+
+    - Font/size come from the DA string, overridden by rich text (RC) typography.
+    - Text color prefers RC (DA can hold a stale fallback color), then DA.
+    - Fill is the PDF /C key, which PyMuPDF exposes as annot.colors["stroke"];
+      colors["fill"] is always empty for FreeText.
+    - Border color comes from the AP stream (black if absent); width and dashes
       from annot.border.
     """
     defaults = profile.style_defaults
@@ -652,22 +634,9 @@ def _parse_style(annot: fitz.Annot, profile: Profile) -> StyleInfo:
 
     doc = annot.parent.parent
 
-    # Read DA string from xref (annot.info["da"] is always empty for FreeText)
-    da = ""
-    try:
-        _, da = doc.xref_get_key(annot.xref, "DA")
-    except Exception:
-        pass
-    if not da or da == "null":
-        da = ""
-
-    rc = ""
-    try:
-        _, rc = doc.xref_get_key(annot.xref, "RC")
-    except Exception:
-        pass
-    if not rc or rc == "null":
-        rc = ""
+    # annot.info["da"] is always empty for FreeText, so read DA/RC from the xref.
+    da = _xref_str(doc, annot.xref, "DA")
+    rc = _xref_str(doc, annot.xref, "RC")
 
     # Parse font name and size: "/FontName Size Tf"
     font_match = _DA_FONT_PATTERN.search(da)
@@ -696,8 +665,7 @@ def _parse_style(annot: fitz.Annot, profile: Profile) -> StyleInfo:
     if rc_size is not None:
         font_size = rc_size
 
-    # Fill/background color: for FreeText, PyMuPDF exposes this under
-    # annot.colors["stroke"] (PDF "C" key). annot.colors["fill"] is always empty.
+    # FreeText fill (/C) is colors["stroke"]; colors["fill"] is always empty.
     try:
         colors = annot.colors
         if colors:
@@ -731,15 +699,6 @@ def _parse_style(annot: fitz.Annot, profile: Profile) -> StyleInfo:
     )
 
 
-def _get_text_blocks(page: fitz.Page) -> list[TextBlock]:
-    """Delegate to pdf_utils.get_text_blocks (kept for backwards compatibility).
-
-    Call on a clean page produced by _make_clean_page() so that
-    annotation-rendered text has already been removed at the PDF level.
-    """
-    return get_text_blocks(page)
-
-
 def _prepare_anchor_labels(
     profile: Profile,
     text_blocks: list[TextBlock],
@@ -760,23 +719,13 @@ def _extract_anchor_text(
     exclude_patterns: list[re.Pattern[str]] | None = None,
     prepared_labels: PreparedLabels | None = None,
 ) -> tuple[str, list[float] | None]:
-    """Find the anchor text for an annotation using the left-column + vertical-distance algorithm.
+    """Find the anchor text of an annotation (left column + vertical distance).
 
-    Converts fitz.Rect to list[float] so the shared pdf_utils search remains
-    free of fitz dependencies.
+    exclude_patterns default to the profile's form_name exclude_patterns. With
+    prepared_labels (_prepare_anchor_labels output for the page), text_blocks and
+    exclude_patterns are not rescanned.
 
-    Args:
-        annot_rect: PyMuPDF annotation rectangle.
-        profile: Active profile providing anchor_text_config settings.
-        text_blocks: Annotation-free text blocks for the current page.
-        exclude_patterns: Pre-compiled patterns from RuleEngine.anchor_exclude_patterns.
-            When None, patterns are compiled from profile on each call (legacy path).
-        prepared_labels: _prepare_anchor_labels output for this page; when given,
-            text_blocks and exclude_patterns are not rescanned.
-
-    Returns:
-        (anchor_text, anchor_rect) — the label string and its [x0,y0,x1,y1] bounding box,
-        or ("", None) when no anchor is found.
+    Returns (anchor_text, anchor_rect), or ("", None) when no anchor is found.
     """
     if prepared_labels is None:
         if exclude_patterns is None:
@@ -789,21 +738,17 @@ def _extract_anchor_text(
 
 
 # ---------------------------------------------------------------------------
-# Arrow/line connector extraction (Arrow/Line Connector Migration feature)
+# Arrow/line connector extraction
 # ---------------------------------------------------------------------------
-# Separate from _process_page/_process_annotation (untouched). Line
-# annotations are the only connector geometry the profile currently governs
-# (Square/rectangle connectors are explicitly excluded per plan decision).
+# Line annotations are the only connector geometry handled (Square connectors
+# are explicitly excluded per plan decision).
 
 _LINE_ANNOT_TYPE_CODE = 3  # fitz.Annot.type[0] for Line subtype
 
 
 def _line_vertices(annot: fitz.Annot) -> list[tuple[float, float]]:
-    """Return the annotation's vertices as a list of (x, y) float tuples.
-
-    PyMuPDF may return fitz.Point objects or plain (x, y) tuples depending on
-    version; normalise to plain tuples so downstream geometry code (which is
-    fitz-free) never sees a fitz type.
+    """Return the vertices as plain float tuples (PyMuPDF versions differ), so the
+    fitz-free geometry code never sees a fitz type.
     """
     raw = annot.vertices or []
     result: list[tuple[float, float]] = []
@@ -837,18 +782,16 @@ def _nearest_text_block_to_point(
 ) -> tuple[str, tuple[float, float, float, float] | None]:
     """Return (text, rect) of the text block the arrowhead at *point* refers to.
 
-    Stacked options have unequal label widths and annotators drop arrowheads
-    in the blank space right of them, so center distance snaps short labels to
-    the longer neighbour on the next row. Instead: prefer blocks whose
-    vertical band contains the point's y (+/- _HEAD_ROW_TOLERANCE_PT) and take
-    the smallest vertical gap then point-to-box-edge distance within *radius*;
-    with no usable text on the row, only a block within min(radius, _HEAD_OFF_ROW_REACH_PT)
-    of its edge counts —
-    otherwise no head (the arrow resolves unresolved and is flagged in QC).
+    Stacked options have unequal widths and arrowheads land in the blank space
+    right of them, so center distance snaps short labels to a longer neighbour.
+    Instead: among blocks whose vertical band holds the point's y (+/-
+    _HEAD_ROW_TOLERANCE_PT) and within *radius*, take the smallest vertical gap
+    then box-edge distance. With none on the row, only a block within
+    min(radius, _HEAD_OFF_ROW_REACH_PT) of its edge counts; otherwise ("", None),
+    and the arrow resolves unresolved and is flagged in QC.
 
-    Operates on TextBlock dicts (pdf_utils.get_text_blocks on a clean page,
-    plan D3), not raw page.get_text("blocks") tuples, which can anchor a head
-    to FreeText annotation content instead of printed CRF text.
+    blocks are clean-page TextBlocks (plan D3), never raw get_text("blocks")
+    tuples, which can anchor a head to FreeText content.
     """
     tol = _HEAD_ROW_TOLERANCE_PT
     same_row = [
@@ -856,9 +799,8 @@ def _nearest_text_block_to_point(
         if b["rect"][1] - tol <= point[1] <= b["rect"][3] + tol
         and _rect_edge_dist(point, b["rect"]) <= radius
     ]
-    # Rows: vertical gap first (a point just below a label's band must still
-    # belong to that label, not the wider neighbour whose tolerance band it
-    # also falls in), then box-edge distance.
+    # Vertical gap first: a point just below a label's band belongs to that label,
+    # not to the wider neighbour whose tolerance band it also falls in.
     best = min(
         same_row,
         key=lambda b: (_vertical_gap(point[1], b["rect"]), _rect_edge_dist(point, b["rect"])),
@@ -893,29 +835,19 @@ def _dedup_arrows(
 ) -> list[dict]:
     """Drop near-identical overlay-duplicate Line annotations (plan D7).
 
-    candidates: list of dicts with keys "page", "vertices", "color" plus any
-    extra keys the caller wants carried through (e.g. "annot", "line_ends").
-    Keeps the first occurrence in document order; later duplicates are
-    dropped and logged to qc_issues.
+    candidates are dicts with "page", "vertices", "color" plus any extra keys.
+    The first in document order is kept; later duplicates are logged to qc_issues.
 
-    Known order-dependence & non-transitivity boundary:
-    ``is_duplicate_arrow`` compares per-coordinate vertex distance against
-    ``vertex_tolerance_pt`` (L_infinity <= tol), which is NOT a transitive
-    equivalence relation. For three arrows A, B, C spaced at 0.6pt with
-    tol=0.75pt (A~B and B~C, but not A~C), greedy document-order scanning
-    keeps [A, C] when presented as [A, B, C] (A survives, B is dropped as a
-    dup of A, C does not match A so C survives), whereas [B, A, C] keeps [B].
-    Document-order first-winner selection is preserved intentionally so
-    extraction matches PDF annotation order deterministically.
+    is_duplicate_arrow is a tolerance test, so it is NOT transitive: with A, B, C
+    0.6pt apart and tol 0.75pt, [A, B, C] keeps [A, C] but [B, A, C] keeps [B].
+    Document-order first-winner is intentional, for determinism.
     """
     kept: list[dict] = []
     for candidate in candidates:
-        is_dup = False
-        for existing in kept:
-            if is_duplicate_arrow(candidate, existing, vertex_tolerance_pt=vertex_tolerance_pt):
-                is_dup = True
-                break
-        if is_dup:
+        if any(
+            is_duplicate_arrow(candidate, existing, vertex_tolerance_pt=vertex_tolerance_pt)
+            for existing in kept
+        ):
             qc_issues.append(
                 f"Page {candidate['page']}: duplicate overlay Line annotation at "
                 f"vertices={candidate['vertices']} — dropped."
@@ -932,35 +864,17 @@ def extract_arrows(
 ) -> tuple[list[ArrowRecord], list[str]]:
     """Extract Line arrow/connector annotations from the source aCRF PDF.
 
-    Called after extract_annotations() so that tail snap can reference
-    already-extracted AnnotationRecord rects.
-
-    Args:
-        pdf_path: Path to the source aCRF PDF.
-        annotations: Already-extracted annotation records (from extract_annotations).
-        profile: Active profile (reads profile.arrows for thresholds).
-
-    Returns:
-        (records, qc_issues). records is [] immediately when
-        profile.arrows.enabled is False (no PDF is opened in that case).
+    annotations (from extract_annotations) are the tail-snap targets. Returns
+    (records, qc_issues); no PDF is opened when profile.arrows.enabled is False.
     """
     if not profile.arrows.enabled:
         return [], []
 
     doc = fitz.open(str(pdf_path))
-    clean_doc: fitz.Document | None = None
-
-    def clean_blocks(page_index: int) -> list[TextBlock]:
-        nonlocal clean_doc
-        if clean_doc is None:
-            clean_doc = open_clean_copy(pdf_path)
-        return _clean_blocks(clean_doc, page_index)
-
     try:
-        return _arrows_from_doc(doc, annotations, profile, clean_blocks)
+        with _clean_block_reader(pdf_path) as clean_blocks:
+            return _arrows_from_doc(doc, annotations, profile, clean_blocks)
     finally:
-        if clean_doc is not None:
-            clean_doc.close()
         doc.close()
 
 
@@ -1042,10 +956,8 @@ def _extract_page_arrows(
         tail_vertex = vertices[classified.tail_index]
         head_vertex = vertices[classified.head_index]
 
-        if classified.tail_index == 0:
-            tail_annotation_id = v0_nearest[0] if v0_nearest else None
-        else:
-            tail_annotation_id = v1_nearest[0] if v1_nearest else None
+        tail_nearest = v0_nearest if classified.tail_index == 0 else v1_nearest
+        tail_annotation_id = tail_nearest[0] if tail_nearest else None
 
         if clean_blocks is None:
             clean_blocks = get_page_clean_blocks()

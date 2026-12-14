@@ -15,7 +15,6 @@ for _dep in [
     "streamlit.components",
     "streamlit.components.v1",
     "fitz",
-    "pdfplumber",
 ]:
     if _dep not in sys.modules:
         sys.modules[_dep] = _make_stub(_dep)

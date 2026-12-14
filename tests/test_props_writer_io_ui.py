@@ -978,8 +978,12 @@ def test_prop_confidence_badge_and_field_display_label_safe(
         assert badge_html == f'<span class="ui-badge">{html.escape(badge_text)}</span>'
         assert f'<span class="ui-badge">{html.escape(badge_text)}</span><strong>3</strong>' in breakdown_html
         if "<" in badge_text or ">" in badge_text:
-            assert badge_text not in badge_html
-            assert badge_text not in breakdown_html
+            badge_inner = badge_html.removeprefix('<span class="ui-badge">').removesuffix("</span>")
+            assert "<" not in badge_inner and ">" not in badge_inner
+            span_start = breakdown_html.index('<span class="ui-badge">') + len('<span class="ui-badge">')
+            span_end = breakdown_html.index("</span>", span_start)
+            breakdown_inner = breakdown_html[span_start:span_end]
+            assert "<" not in breakdown_inner and ">" not in breakdown_inner
 
     field = (
         None

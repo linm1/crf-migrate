@@ -1,10 +1,7 @@
 """Phase 2: Extract CRF fields from the target blank CRF PDF.
 
-Uses PyMuPDF (fitz) for text extraction and the configured rule engine for
-form name and visit detection.  Field-type heuristics use a two-pass spatial
-algorithm: Pass A identifies marker blocks (date/checkbox/text-field patterns);
-Pass B resolves the nearest human-readable label for each marker using the
-spatial left-column search from pdf_utils.find_nearest_label.
+Two passes per page: Pass A identifies marker blocks (date/checkbox/text-field
+patterns); Pass B resolves each marker's nearest left-column label.
 """
 import re
 import uuid
@@ -78,11 +75,7 @@ def extract_fields(
     profile: Profile,
     rule_engine: RuleEngine,
 ) -> list[FieldRecord]:
-    """Extract and classify all form fields from a blank target CRF PDF.
-
-    Opens pdf_path, iterates every page, and returns a flat list of
-    FieldRecord objects — one per identifiable field span.
-    """
+    """Extract all form fields of a blank target CRF PDF, one FieldRecord per span."""
     doc = fitz.open(str(pdf_path))
     try:
         records: list[FieldRecord] = []
@@ -105,24 +98,13 @@ def _process_page(
 ) -> list[FieldRecord]:
     """Extract fields from a single page using a two-pass spatial algorithm.
 
-    Pass A — Identify marker blocks:
-      A block is a marker if its text matches _DATE_RE, _CHECKBOX_RE, or
-      _TEXT_FIELD_RE.  All other blocks are potential label/header blocks.
+    Pass A: blocks matching _DATE_RE, _CHECKBOX_RE or _TEXT_FIELD_RE are markers.
+    Bold or large-font non-markers become section_header records.
+    Pass B: each marker takes its nearest label, else its own text.
 
-    Section headers:
-      Non-marker blocks with font_size >= min_font_size become section_header
-      records (label = the block's own text, unchanged).
-
-    Pass B — Resolve human-readable labels for markers:
-      For each marker block, call find_nearest_label against the non-marker
-      blocks.  If a label is found, use it; otherwise fall back to block["text"].
-
-    form_name derivation:
-      After all records are built, form_name is set to the label of the
-      topmost-leftmost record on this page (min y0, then min x0).  This is
-      simpler and more reliable than running extract_form_name() on raw text
-      blocks before fields are extracted, which was fragile and susceptible
-      to cross-page contamination and font/bold heuristic failures.
+    form_name is the label of the topmost-leftmost non-excluded record; running
+    extract_form_name() on raw blocks was prone to cross-page contamination and
+    font/bold heuristic failures.
     """
     text_blocks = (
         _get_text_blocks(page) if ft_annot_rects is None
@@ -134,10 +116,8 @@ def _process_page(
     page_h = page.rect.height
 
     # --- Codelist page sentinel: skip lookup-table pages entirely ---
-    # Codelist pages start with "Codelist:" / "Codelist View:" in the top region.
-    # Even after those blocks are excluded from form_name extraction, the data rows
-    # in the same top region (e.g. "SCREENING (SV1)", "DAY 1") would be picked up
-    # as spurious form names.  Detect and discard these pages before extraction.
+    # Their data rows (e.g. "SCREENING (SV1)", "DAY 1") would otherwise be picked
+    # up as spurious form names.
     if page.rect.height > 0:
         top_cutoff = (profile.form_name_rules.top_region_fraction or 0.35) * page.rect.height
         for block in text_blocks:
@@ -152,10 +132,6 @@ def _process_page(
     exclude_patterns = rule_engine.anchor_exclude_patterns
 
     # --- Pass A: partition blocks into markers vs non-markers ---
-    #
-    # marker_blocks    : blocks matching a field-type pattern (date/checkbox/text)
-    # non_marker_blocks: all other blocks (potential labels and section headers)
-    #
     marker_blocks: list[tuple[TextBlock, str]] = []  # (block, field_type)
     non_marker_blocks: list[TextBlock] = []
 
@@ -188,11 +164,7 @@ def _process_page(
     if not records:
         return []
 
-    # --- Derive form_name from the topmost-leftmost record on this page ---
-    # Using already-extracted field positions is more reliable than running
-    # extract_form_name() on raw text blocks before fields exist.
-    # Skip records whose label matches an exclude pattern so that boilerplate
-    # text (e.g. "CDISC", "Page 1 of 109") is never used as the form name.
+    # Skipping excluded labels keeps boilerplate ("CDISC", "Page 1 of 109") out.
     form_name_excludes = rule_engine.form_name_exclude_patterns
     sorted_records = sorted(records, key=lambda r: (r.rect[1], r.rect[0]))
     form_name = ""
@@ -214,10 +186,8 @@ def _collect_section_headers(
     page_width: float,
     page_height: float,
 ) -> list[FieldRecord]:
-    """Return a FieldRecord for every non-marker block that qualifies as a section header.
-
-    A block qualifies when it is bold OR has font_size >= min_header_size, AND its
-    text does not match any of the exclude_patterns.
+    """Return a section_header record for every non-marker block that is bold or at
+    least min_header_size and matches no exclude pattern.
     """
     records: list[FieldRecord] = []
     for block in non_marker_blocks:
@@ -256,11 +226,8 @@ def _resolve_marker_labels(
 ) -> list[FieldRecord]:
     """Pass B: resolve the nearest human-readable label for each marker block.
 
-    ALL non-marker blocks (including large-font headers) are passed as candidates
-    so that field labels of any font size can be found.  A max_vert_distance_px
-    cap of _MAX_LABEL_VERT_PX prevents a distant section header from being
-    incorrectly used as a field label.  When no nearby label is found, the
-    fallback is the marker block's own text (graceful degradation).
+    All non-marker blocks, large-font headers included, are candidates. The
+    _MAX_LABEL_VERT_PX cap stops a distant section header being used as a label.
     """
     records: list[FieldRecord] = []
     prepared = prepare_label_candidates(non_marker_blocks, left_col_tolerance, exclude_patterns)
@@ -302,17 +269,11 @@ def _resolve_marker_labels(
 
 
 def _get_text_blocks(page: fitz.Page) -> list[TextBlock]:
-    """Extract text blocks, excluding spans inside FreeText annotation bounding boxes.
+    """Extract text blocks, excluding spans inside FreeText annotation boxes.
 
-    Phase 2 target CRFs may carry SDTM FreeText annotations (when the user
-    supplies an annotated aCRF as the target reference).  Those annotation
-    appearance streams surface as ordinary text blocks via page.get_text(),
-    so we must suppress them.
-
-    Critically, we filter ONLY FreeText annotation rects — not AcroForm Widget
-    rects.  Filtering all annotation types (the previous behavior) caused label
-    text adjacent to AcroForm widget boxes to be silently excluded, making
-    find_nearest_label() fall back to wrong or stale labels from earlier pages.
+    A target may be an annotated aCRF, whose SDTM FreeText appearances surface as
+    ordinary text. Filter ONLY FreeText, never AcroForm Widget rects: filtering
+    widgets silently dropped adjacent label text.
     """
     annot_rects = get_annotation_rects(page, types=["FreeText"])
     return get_text_blocks(page, annot_rects=annot_rects)

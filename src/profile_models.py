@@ -1,6 +1,5 @@
 """Pydantic v2 models for CRF-Migrate profile schema."""
 import re
-from typing import Any
 from pydantic import BaseModel, Field, model_validator, field_validator
 
 

@@ -4,8 +4,13 @@ import json
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TypeVar
+
+from pydantic import BaseModel
 
 from src.models import AnnotationRecord, ArrowMatch, ArrowRecord, FieldRecord, MatchRecord
+
+_Model = TypeVar("_Model", bound=BaseModel)
 
 
 class Session:
@@ -16,114 +21,78 @@ class Session:
         self.workspace = base_dir / f"session_{timestamp}"
         self.workspace.mkdir(parents=True, exist_ok=True)
 
-    def save_annotations(self, records: list[AnnotationRecord]) -> Path:
-        """Serialize and write annotation records to annotations.json."""
-        path = self.workspace / "annotations.json"
-        data = [r.model_dump() for r in records]
+    def _save_json(self, filename: str, data: list | dict) -> Path:
+        path = self.workspace / filename
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
         return path
+
+    def _load_json(self, filename: str):
+        path = self.workspace / filename
+        if not path.exists():
+            raise FileNotFoundError(f"{filename} not found in {self.workspace}")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def _save_records(self, filename: str, records: list) -> Path:
+        return self._save_json(filename, [r.model_dump() for r in records])
+
+    def _load_records(self, filename: str, model: type[_Model]) -> list[_Model]:
+        return [model.model_validate(d) for d in self._load_json(filename)]
+
+    def save_annotations(self, records: list[AnnotationRecord]) -> Path:
+        """Serialize and write annotation records to annotations.json."""
+        return self._save_records("annotations.json", records)
 
     def load_annotations(self) -> list[AnnotationRecord]:
         """Load and deserialize annotation records from annotations.json."""
-        path = self.workspace / "annotations.json"
-        if not path.exists():
-            raise FileNotFoundError(
-                f"annotations.json not found in {self.workspace}"
-            )
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return [AnnotationRecord.model_validate(d) for d in data]
+        return self._load_records("annotations.json", AnnotationRecord)
 
     def save_fields(self, records: list[FieldRecord]) -> Path:
         """Serialize and write field records to fields.json."""
-        path = self.workspace / "fields.json"
-        data = [r.model_dump() for r in records]
-        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        return path
+        return self._save_records("fields.json", records)
 
     def load_fields(self) -> list[FieldRecord]:
         """Load and deserialize field records from fields.json."""
-        path = self.workspace / "fields.json"
-        if not path.exists():
-            raise FileNotFoundError(
-                f"fields.json not found in {self.workspace}"
-            )
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return [FieldRecord.model_validate(d) for d in data]
+        return self._load_records("fields.json", FieldRecord)
 
     def save_matches(self, records: list[MatchRecord]) -> Path:
         """Serialize and write match records to matches.json."""
-        path = self.workspace / "matches.json"
-        data = [r.model_dump() for r in records]
-        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        return path
+        return self._save_records("matches.json", records)
 
     def load_matches(self) -> list[MatchRecord]:
         """Load and deserialize match records from matches.json."""
-        path = self.workspace / "matches.json"
-        if not path.exists():
-            raise FileNotFoundError(
-                f"matches.json not found in {self.workspace}"
-            )
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return [MatchRecord.model_validate(d) for d in data]
+        return self._load_records("matches.json", MatchRecord)
 
     def save_arrows(self, records: list[ArrowRecord]) -> Path:
         """Serialize and write arrow records to arrows.json.
 
-        Called unconditionally whenever Phase 1 extraction runs (empty list
-        included) so that a re-extract with arrows disabled overwrites a
-        stale arrows.json from a previous run.
+        Called unconditionally after Phase 1 extraction (empty list included),
+        so a re-extract with arrows disabled overwrites a stale arrows.json.
         """
-        path = self.workspace / "arrows.json"
-        data = [r.model_dump() for r in records]
-        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        return path
+        return self._save_records("arrows.json", records)
 
     def load_arrows(self) -> list[ArrowRecord]:
         """Load and deserialize arrow records from arrows.json."""
-        path = self.workspace / "arrows.json"
-        if not path.exists():
-            raise FileNotFoundError(
-                f"arrows.json not found in {self.workspace}"
-            )
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return [ArrowRecord.model_validate(d) for d in data]
+        return self._load_records("arrows.json", ArrowRecord)
 
     def save_arrow_matches(self, records: list[ArrowMatch]) -> Path:
         """Serialize and write arrow match records to arrow_matches.json.
 
-        This is a Phase-4 (Generate) byproduct — resolve_arrows() runs
-        against the final approved matches immediately before
-        write_annotations(), so arrow_matches.json always reflects the most
-        recent Generate run rather than a possibly-stale Phase 3 artifact.
+        A Phase 4 (Generate) byproduct: resolve_arrows() runs on the final
+        approved matches, so this never reflects a stale Phase 3 artifact.
         """
-        path = self.workspace / "arrow_matches.json"
-        data = [r.model_dump() for r in records]
-        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        return path
+        return self._save_records("arrow_matches.json", records)
 
     def load_arrow_matches(self) -> list[ArrowMatch]:
         """Load and deserialize arrow match records from arrow_matches.json."""
-        path = self.workspace / "arrow_matches.json"
-        if not path.exists():
-            raise FileNotFoundError(
-                f"arrow_matches.json not found in {self.workspace}"
-            )
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return [ArrowMatch.model_validate(d) for d in data]
+        return self._load_records("arrow_matches.json", ArrowMatch)
 
     def save_qc_report(self, report: dict) -> Path:
         """Serialize and write QC report to qc_report.json."""
-        path = self.workspace / "qc_report.json"
-        path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-        return path
+        return self._save_json("qc_report.json", report)
 
     def load_qc_report(self) -> dict:
         """Load QC report from qc_report.json."""
-        path = self.workspace / "qc_report.json"
-        if not path.exists():
-            raise FileNotFoundError(f"qc_report.json not found in {self.workspace}")
-        return json.loads(path.read_text(encoding="utf-8"))
+        return self._load_json("qc_report.json")
 
     def log_action(self, action: str, details: dict) -> None:
         """Append a timestamped entry to audit_log.json."""

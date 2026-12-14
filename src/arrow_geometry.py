@@ -1,21 +1,11 @@
 """Pure-function arrow endpoint geometry — no fitz or streamlit imports.
 
-Mirrors the rule_engine.py boundary discipline: no PDF or UI dependencies.
-All types use plain Python tuples:
-  - point  = tuple[float, float]      i.e. (x, y)
-  - box    = tuple[float, float, float, float]  i.e. (x0, y0, x1, y1)
-
-Ported (verbatim geometry math) from feat/arrow-migration:src/arrow_geometry.py:
-snap_to_nearest_box_edge, relative_offset_on_box, apply_offset_to_box,
-edge_midpoint_from_direction, hybrid_endpoint_placement, clamp_to_page.
-
-head_tail_from_line_ends is replaced by classify_endpoints (see plan D4/D6/D7):
-the reference's swap-heuristic-only disambiguation cannot express plain-line
-proximity resolution, double-arrow per-end code preservation, or the
-tie/same-annotation/no-annotation skip reasons required by this feature.
+Mirrors the rule_engine.py boundary discipline: plain Python tuples only,
+point = (x, y) and box = (x0, y0, x1, y1).
 """
 from __future__ import annotations
 
+import math
 from typing import NamedTuple
 
 # ---------------------------------------------------------------------------
@@ -25,22 +15,20 @@ Point = tuple[float, float]
 Box = tuple[float, float, float, float]
 
 
-# ---------------------------------------------------------------------------
-# snap_to_nearest_box_edge
-# ---------------------------------------------------------------------------
+def is_finite_rect4(rect: list[float]) -> bool:
+    """Return True iff rect has 4 finite coordinates."""
+    return len(rect) == 4 and all(math.isfinite(v) for v in rect)
+
+
+def is_valid_rect(rect: list[float]) -> bool:
+    """Return True iff rect has 4 finite coords with positive width and height."""
+    return is_finite_rect4(rect) and rect[2] > rect[0] and rect[3] > rect[1]
+
 
 def snap_to_nearest_box_edge(point: Point, box: Box) -> Point:
-    """Snap *point* to the nearest edge of *box*.
+    """Snap *point* (inside or outside *box*) to the nearest of the four box edges.
 
-    The returned point always lies on one of the four edges (left, right,
-    top, bottom).  The perpendicular coordinate is clamped to box bounds.
-
-    Args:
-        point: (x, y) — may be inside or outside the box.
-        box:   (x0, y0, x1, y1).
-
-    Returns:
-        (x, y) on the nearest edge.
+    The perpendicular coordinate is clamped to box bounds.
     """
     x, y = point
     x0, y0, x1, y1 = box
@@ -63,16 +51,8 @@ def snap_to_nearest_box_edge(point: Point, box: Box) -> Point:
     return min(candidates, key=_dist2)
 
 
-# ---------------------------------------------------------------------------
-# relative_offset_on_box
-# ---------------------------------------------------------------------------
-
 def relative_offset_on_box(point: Point, box: Box) -> Point:
-    """Compute relative offset of *point* within *box*.
-
-    Returns (ox, oy) where ox = (x - x0) / width, oy = (y - y0) / height.
-    Values may be outside [0, 1] when point is outside box.
-    """
+    """Return ((x - x0) / width, (y - y0) / height); outside [0, 1] when outside box."""
     x, y = point
     x0, y0, x1, y1 = box
     width = x1 - x0
@@ -80,15 +60,8 @@ def relative_offset_on_box(point: Point, box: Box) -> Point:
     return ((x - x0) / width, (y - y0) / height)
 
 
-# ---------------------------------------------------------------------------
-# apply_offset_to_box
-# ---------------------------------------------------------------------------
-
 def apply_offset_to_box(offset: Point, box: Box) -> Point:
-    """Inverse of relative_offset_on_box.
-
-    Returns (x0 + ox * width, y0 + oy * height).
-    """
+    """Inverse of relative_offset_on_box."""
     ox, oy = offset
     x0, y0, x1, y1 = box
     width = x1 - x0
@@ -96,29 +69,16 @@ def apply_offset_to_box(offset: Point, box: Box) -> Point:
     return (x0 + ox * width, y0 + oy * height)
 
 
-# ---------------------------------------------------------------------------
-# edge_midpoint_from_direction
-# ---------------------------------------------------------------------------
-
 def edge_midpoint_from_direction(
     other_endpoint: Point,
     target_box: Box,
     outward_offset: float = 1.0,
 ) -> Point:
-    """Return the midpoint of the target box edge that faces *other_endpoint*.
+    """Return the midpoint of the *target_box* edge that faces *other_endpoint*.
 
-    The approach direction is the vector from *other_endpoint* to the center
-    of *target_box*.  We select the edge whose inward normal aligns with that
-    direction, then return its midpoint displaced 1 pt outward.
-
-    Args:
-        other_endpoint:  The tail (or head) of the arrow — the far vertex.
-        target_box:      (x0, y0, x1, y1) of the annotation box to approach.
-        outward_offset:  How many points to push the result outside the box
-                         so the arrowhead visually touches but does not overlap.
-
-    Returns:
-        (x, y) on the chosen edge, shifted outward by *outward_offset* pts.
+    The edge is picked from the direction other_endpoint -> box center, and the
+    midpoint is pushed *outward_offset* pt outside the box so an arrowhead
+    touches without overlapping.
     """
     x0, y0, x1, y1 = target_box
     cx = (x0 + x1) / 2.0
@@ -158,10 +118,6 @@ def edge_midpoint_from_direction(
             return (cx, y1 + outward_offset)
 
 
-# ---------------------------------------------------------------------------
-# hybrid_endpoint_placement
-# ---------------------------------------------------------------------------
-
 def hybrid_endpoint_placement(
     source_box: Box,
     source_point: Point,
@@ -169,26 +125,11 @@ def hybrid_endpoint_placement(
     other_endpoint: Point,
     size_similarity_tolerance: float = 0.20,
 ) -> Point:
-    """Main endpoint placement — Branch A (size-similar) or Branch B (size differs).
+    """Place an arrow endpoint on or near the *target_box* edge.
 
-    Branch A (boxes are within *size_similarity_tolerance* of each other in
-    both width and height):
-        1. Compute relative offset of *source_point* within *source_box*.
-        2. Apply that offset to *target_box* to get a raw target point.
-        3. Snap raw point to the nearest edge of *target_box*.
-
-    Branch B (sizes differ significantly):
-        Use edge_midpoint_from_direction(*other_endpoint*, *target_box*).
-
-    Args:
-        source_box:               Bounding box of the source annotation.
-        source_point:             The original endpoint (head or tail vertex).
-        target_box:               Bounding box of the target annotation.
-        other_endpoint:           The opposite endpoint (used only in Branch B).
-        size_similarity_tolerance: Fractional tolerance (default 0.20 = ±20%).
-
-    Returns:
-        (x, y) — the placed endpoint on or near the target box edge.
+    Width and height both within *size_similarity_tolerance* (fraction) of the
+    source: keep *source_point*'s relative offset and snap it to the nearest
+    edge. Otherwise use edge_midpoint_from_direction(*other_endpoint*, ...).
     """
     tol = size_similarity_tolerance
     sw = source_box[2] - source_box[0]
@@ -210,20 +151,8 @@ def hybrid_endpoint_placement(
     return edge_midpoint_from_direction(other_endpoint, target_box)
 
 
-# ---------------------------------------------------------------------------
-# clamp_to_page
-# ---------------------------------------------------------------------------
-
 def clamp_to_page(point: Point, page_rect: Box) -> Point:
-    """Clamp *point* so it stays within *page_rect*.
-
-    Args:
-        point:     (x, y) to clamp.
-        page_rect: (x0, y0, x1, y1) — typically (0, 0, page_width, page_height).
-
-    Returns:
-        (x, y) clamped to page bounds.
-    """
+    """Clamp *point* so it stays within *page_rect* (x0, y0, x1, y1)."""
     x, y = point
     x0, y0, x1, y1 = page_rect
     return (max(x0, min(x1, x)), max(y0, min(y1, y)))
@@ -257,9 +186,8 @@ def nearest_annotation_to_point(
 ) -> tuple[str, float] | None:
     """Return (annotation_id, distance) of the candidate box nearest *point*.
 
-    Distance is the Euclidean distance from *point* to the nearest edge of
-    the box (0.0 when point is inside the box). Only candidates within
-    *radius* qualify. Returns None when no candidate qualifies.
+    Distance is to the nearest box edge (0.0 inside). Only candidates within
+    *radius* qualify; None when none does.
     """
     best: tuple[str, float] | None = None
     best_dist = radius
@@ -281,28 +209,17 @@ def classify_endpoints(
     tail_snap_radius: float,
     tie_epsilon: float,
 ) -> ClassifyResult:
-    """Classify a 2-vertex Line annotation's head/tail roles.
+    """Classify a 2-vertex Line annotation's head/tail roles (plan D4 / D6).
 
-    Args:
-        line_ends: PyMuPDF (le0, le1) style codes for (vertex0, vertex1).
-            Non-zero means an arrowhead is drawn at that vertex.
-        vertex0_nearest: (annotation_id, distance) of the nearest annotation
-            to vertex0, or None if none within tail_snap_radius.
-        vertex1_nearest: Same, for vertex1.
-        tail_snap_radius: Radius (pt) used when the caller computed
-            vertex{0,1}_nearest — informational, not re-checked here (the
-            caller is responsible for having applied the radius).
-        tie_epsilon: Distance (pt) below which two candidate tail distances
-            are considered a tie (skip+QC per plan D6).
+    line_ends are the PyMuPDF (le0, le1) codes, non-zero = arrowhead at that
+    vertex. vertexN_nearest is (annotation_id, distance) or None; the caller has
+    already applied tail_snap_radius, so it is not re-checked here.
 
-    Rules (plan D4 / D6):
-        - Exactly one non-zero line-end code -> that vertex is the head,
-          unconditionally (classic single arrowhead line).
-        - Both codes zero (plain connector) or both non-zero (double arrow):
-          disambiguate tail by proximity — the vertex nearer an annotation
-          is the tail. Ties within tie_epsilon, both ends nearest the same
-          annotation, or neither end near any annotation all skip with a
-          QC reason. Double arrows preserve each vertex's original code.
+    - Exactly one non-zero code: that vertex is the head, unconditionally.
+    - Both zero (plain connector) or both non-zero (double arrow): the vertex
+      nearer an annotation is the tail. Ties within tie_epsilon, both ends
+      nearest the same annotation, or neither end near any annotation skip with
+      a QC reason. Double arrows keep each vertex's original code.
     """
     le0, le1 = int(line_ends[0]), int(line_ends[1])
     both_zero = le0 == 0 and le1 == 0
@@ -375,31 +292,14 @@ def is_duplicate_arrow(
     vertex_tolerance_pt: float = 0.75,
     color_decimals: int = 3,
 ) -> bool:
-    """Return True when two extracted Line annotations are near-identical
-    overlay duplicates (plan D7).
+    """True when two extracted Line annotations are overlay duplicates (plan D7).
 
-    Args:
-        a, b: dicts with keys "page" (int), "vertices" (tuple of two (x,y)
-            points), "color" (tuple of 3 floats, 0..1), and optionally
-            "line_ends" (tuple of two ints, the per-vertex PyMuPDF line-end
-            style codes as stored at extraction — defaults to (0, 0) when
-            absent, e.g. in callers/tests that don't care about line style).
-        vertex_tolerance_pt: Max per-coordinate distance for two vertices to
-            be considered the same point.
-        color_decimals: Rounding precision for stroke color comparison.
-
-    Two arrows are duplicates when they share the same page, the same
-    (rounded) stroke color, the same line_ends (arrowhead style), and their
-    vertex pairs match within tolerance — checked in both original and
-    reversed vertex order, since a duplicate overlay may have been drawn
-    with swapped endpoints. line_ends is compared in lockstep with whichever
-    vertex order matched: a genuinely reversed-drawn duplicate has its
-    line_ends reversed too (vertex0<->vertex1 swap carries its line-end code
-    with it), so line_ends is NOT independently order-insensitive the way a
-    plain coordinate pair is — (4, 6) and (6, 4) are different arrow
-    orientations, not the same orientation drawn backwards, and must only be
-    treated as equal when the vertex pairing that matched was itself
-    reversed.
+    a, b: dicts with "page", "vertices" (two points), "color" (RGB floats) and
+    optional "line_ends" (per-vertex codes, default (0, 0)). Duplicates share
+    page, rounded color and vertex pair (within vertex_tolerance_pt per
+    coordinate), in either vertex order. line_ends is compared in lockstep with
+    the order that matched: (4, 6) and (6, 4) are equal only when the vertex
+    pairing was itself reversed.
     """
     if a["page"] != b["page"]:
         return False

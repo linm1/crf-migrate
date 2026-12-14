@@ -1,143 +1,275 @@
 """Shared UI widgets and utility functions for CRF-Migrate."""
+from __future__ import annotations
+
 import functools
+import hashlib
 from html import escape
 import math
 from pathlib import Path
+import threading
+import time
+from typing import Any, Callable, TypeVar
 
 import fitz  # PyMuPDF
 import streamlit as st
 
-from src.models import AnnotationRecord, FieldRecord
+from src.models import FieldRecord
+from ui.loader import clear_loader, loader_html
+
+T = TypeVar("T")
+
+FIELD_TYPES = ["text_field", "checkbox", "date_field", "table_row", "section_header"]
 
 
 # ---------------------------------------------------------------------------
-# Phase status bar
+# Background task + loader seam
 # ---------------------------------------------------------------------------
 
-def render_phase_status_bar(phases_complete: dict[int, bool]) -> None:
-    """Render a 4-column phase status bar with color-coded dots."""
-    cols = st.columns(4)
-    labels = {
-        1: "Phase 1: Extract Annotations",
-        2: "Phase 2: Extract Fields",
-        3: "Phase 3: Match",
-        4: "Phase 4: Output",
-    }
-    # Determine current phase = first incomplete
-    current = next((p for p in [1, 2, 3, 4] if not phases_complete.get(p, False)), None)
-    for i, col in enumerate(cols):
-        phase_num = i + 1
-        if phases_complete.get(phase_num, False):
-            color = "#53dbc9"  # teal
-            symbol = "●"
-        elif phase_num == current:
-            color = "#c0c0c0"  # light gray
-            symbol = "●"
-        else:
-            color = "#6c757d"  # gray
-            symbol = "●"
-        col.markdown(
-            f'<span style="color:{color};font-size:18px">{symbol}</span> '
-            f'<strong>{labels[phase_num]}</strong>',
-            unsafe_allow_html=True,
+
+def run_with_loader(message: str, fn: Callable[[], T]) -> tuple[T | None, Exception | None]:
+    """Run `fn` on a daemon thread while displaying the loader, always clearing it on exit."""
+    loader_ph = st.empty()
+    loader_ph.html(loader_html(message))
+    outcome: dict[str, Any] = {}
+
+    def _work() -> None:
+        try:
+            outcome["result"] = fn()
+        except Exception as exc:
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=_work, daemon=True)
+    thread.start()
+    try:
+        while thread.is_alive():
+            time.sleep(0.05)
+        thread.join()
+    finally:
+        clear_loader(loader_ph)
+
+    if "error" in outcome:
+        return None, outcome["error"]
+    return outcome.get("result"), None
+
+
+# ---------------------------------------------------------------------------
+# Shared CSV toolbar & paginated field editor seams
+# ---------------------------------------------------------------------------
+
+
+def _read_upload_bytes(upload: Any) -> bytes:
+    """Read uploaded CSV bytes without exhausting Streamlit UploadedFile across reruns."""
+    getvalue = getattr(upload, "getvalue", None)
+    if callable(getvalue):
+        data = getvalue()
+        if isinstance(data, (bytes, bytearray)):
+            return bytes(data)
+    seek = getattr(upload, "seek", None)
+    if callable(seek):
+        try:
+            seek(0)
+        except Exception:
+            pass
+    return bytes(upload.read())
+
+
+def render_csv_toolbar(
+    title: str,
+    key_prefix: str,
+    records: list[Any],
+    session: Any,
+    state_key: str,
+    export_fn: Callable[[list[Any], Path], None],
+    import_fn: Callable[[Path, list[Any]], tuple[list[Any], list[str]]],
+    save_fn: Callable[[list[Any]], None],
+    invalidate: list[int],
+    *,
+    confirm_missing: bool = True,
+    empty_import_message: str | None = None,
+    noun: str | None = None,
+) -> None:
+    """Render page header with Export CSV / Import CSV toolbar and handle CSV import."""
+    with st.container(key="page_toolbar"):
+        title_col, tb_export, tb_import_btn = st.columns([5, 1, 1])
+        title_col.header(title)
+
+    with tb_export:
+        export_data: bytes = b""
+        if records and session:
+            csv_path = session.workspace / f"{state_key}_export.csv"
+            export_fn(records, csv_path)
+            export_data = csv_path.read_bytes()
+        st.download_button(
+            "Export CSV",
+            data=export_data,
+            file_name=f"{state_key}.csv",
+            mime="text/csv",
+            key=f"{key_prefix}_export_btn",
+            use_container_width=True,
+            disabled=not bool(records and session),
         )
+
+    with tb_import_btn:
+        csv_upload = st.file_uploader(
+            "Import CSV",
+            type=["csv"],
+            key=f"{key_prefix}_csv_upload",
+            label_visibility="collapsed",
+        )
+
+    sig_key = f"_{key_prefix}_csv_sig"
+    if csv_upload is None:
+        st.session_state.pop(sig_key, None)
+        return
+    if not session:
+        if empty_import_message:
+            st.error("No active session — cannot import.")
+        return
+    if not records:
+        if empty_import_message:
+            st.info(empty_import_message)
+        return
+
+    try:
+        raw_bytes = _read_upload_bytes(csv_upload)
+    except Exception as exc:
+        st.error(f"CSV import failed: {exc}")
+        return
+
+    fid = getattr(csv_upload, "file_id", None)
+    fname = getattr(csv_upload, "name", None)
+    upload_sig = (
+        fid if isinstance(fid, (str, int)) else None,
+        fname if isinstance(fname, str) else None,
+        hashlib.sha256(raw_bytes).hexdigest(),
+    )
+    if st.session_state.get(sig_key) == upload_sig:
+        return
+
+    csv_path = session.workspace / f"{state_key}_import.csv"
+    try:
+        csv_path.write_bytes(raw_bytes)
+        updated, flagged = import_fn(csv_path, records)
+    except Exception as exc:
+        st.error(f"CSV import failed: {exc}")
+        return
+
+    def _commit(rows: list[Any]) -> None:
+        save_fn(rows)
+        st.session_state[state_key] = rows
+        st.session_state[sig_key] = upload_sig
+        invalidate_phases(invalidate)
+        st.rerun()
+
+    label = noun or state_key
+    if not flagged:
+        _commit(updated)
+        return
+    if not confirm_missing:
+        st.warning(f"{len(flagged)} {label} missing from CSV.")
+        _commit(updated)
+        return
+
+    st.warning(
+        f"{len(flagged)} existing {label} missing from CSV: "
+        f"{', '.join(flagged[:5])}{'...' if len(flagged) > 5 else ''}"
+    )
+    c1, c2 = st.columns(2)
+    if c1.button("Confirm (remove missing)", key=f"{key_prefix}_csv_confirm"):
+        flagged_set = set(flagged)
+        _commit([r for r in updated if getattr(r, "id", None) not in flagged_set])
+    if c2.button("Keep all", key=f"{key_prefix}_csv_keep"):
+        _commit(updated)
+
+
+def resolve_total_pages(pdf_path: Path | None, records: list[Any]) -> int:
+    """Return page count from `pdf_path`, falling back to max record page (min 1)."""
+    if pdf_path is not None and Path(pdf_path).exists():
+        try:
+            return max(1, get_pdf_page_count(Path(pdf_path)))
+        except Exception:
+            pass
+    return max(1, max((getattr(r, "page", 1) for r in records), default=1))
+
+
+def unique_record_key(raw_id: str, fallback_idx: int, seen: set[str]) -> str:
+    """Return a deterministic widget key unique within `seen`, preferring `raw_id`."""
+    base = raw_id or f"idx_{fallback_idx}"
+    candidate = base
+    suffix = 1
+    while candidate in seen:
+        candidate = f"{base}__{suffix}"
+        suffix += 1
+    seen.add(candidate)
+    return candidate
+
+
+def render_field_editor_list(
+    fields: list[FieldRecord],
+    total_pages: int,
+    *,
+    nav_key: str,
+    prefix: str,
+    on_save: Callable[[int, FieldRecord], None],
+    on_delete: Callable[[int], None],
+) -> None:
+    """Render paginated FieldRecord expanders with inline Save/Delete callbacks."""
+    selected_page = render_page_navigator_windowed(total_pages, key=nav_key)
+    page_fields = [(i, f) for i, f in enumerate(fields) if f.page == selected_page]
+    if not page_fields:
+        st.info(f"No fields on page {selected_page}.")
+        return
+
+    seen_keys: set[str] = set()
+    for _local_idx, (global_idx, field) in enumerate(page_fields):
+        rec_key = unique_record_key(getattr(field, "id", ""), global_idx, seen_keys)
+        badge = field.field_type or "—"
+        suffix = field.label if field.label else "—"
+        expander_label = f"**{badge}** · {suffix}"
+        with st.container(key=f"{prefix}_field_p{selected_page}_{rec_key}"):
+            with st.expander(expander_label, expanded=False):
+                c1, c2 = st.columns(2)
+                with c1:
+                    label_val = st.text_input(
+                        "Label", value=field.label,
+                        key=f"{prefix}_f_p{selected_page}_{rec_key}_label",
+                    )
+                    form_name = st.text_input(
+                        "Form Name", value=field.form_name,
+                        key=f"{prefix}_f_p{selected_page}_{rec_key}_form",
+                    )
+                    visit = st.text_input(
+                        "Visit", value=field.visit,
+                        key=f"{prefix}_f_p{selected_page}_{rec_key}_visit",
+                    )
+                with c2:
+                    type_idx = (
+                        FIELD_TYPES.index(field.field_type)
+                        if field.field_type in FIELD_TYPES else 0
+                    )
+                    field_type = st.selectbox(
+                        "Field Type", FIELD_TYPES, index=type_idx,
+                        key=f"{prefix}_f_p{selected_page}_{rec_key}_type",
+                    )
+                btn_save, btn_del, _ = st.columns([1, 1, 4], gap="small")
+                with btn_save:
+                    if st.button("Save", key=f"{prefix}_f_p{selected_page}_{rec_key}_save",
+                                 use_container_width=True):
+                        on_save(global_idx, field.model_copy(update={
+                            "label": label_val,
+                            "form_name": form_name,
+                            "visit": visit,
+                            "field_type": field_type,
+                        }))
+                with btn_del:
+                    if st.button("Delete", key=f"{prefix}_f_p{selected_page}_{rec_key}_del",
+                                 use_container_width=True):
+                        on_delete(global_idx)
 
 
 # ---------------------------------------------------------------------------
 # Page navigator
 # ---------------------------------------------------------------------------
-
-def render_page_navigator(total_pages: int, key: str) -> int:
-    """Return 1-indexed selected page number."""
-    if total_pages <= 0:
-        return 1
-    if total_pages <= 100:
-        options = list(range(1, total_pages + 1))
-        return st.selectbox(
-            f"Page (1–{total_pages})", options, key=key, index=0
-        )
-    else:
-        return st.number_input(
-            f"Page (1–{total_pages})", min_value=1, max_value=total_pages,
-            value=1, step=1, key=key
-        )
-
-
-def render_page_navigator_inline(total_pages: int, key: str) -> int:
-    """Render a compact ‹ [N] / T › inline navigator. Returns current 1-indexed page.
-
-    Stores page in st.session_state[key] so prev/next buttons update it.
-    Designed to sit inside a narrow column alongside a tab bar.
-    """
-    if total_pages <= 0:
-        return 1
-
-    state_key = f"_pgnav_{key}"
-    if state_key not in st.session_state:
-        st.session_state[state_key] = 1
-
-    current = int(st.session_state[state_key])
-
-    # Inject CSS: hide native number_input steppers, tighten width
-    st.markdown(
-        f"""<style>
-        .st-key-{key}_nav_input input[type=number] {{
-            -moz-appearance: textfield;
-        }}
-        .st-key-{key}_nav_input input::-webkit-outer-spin-button,
-        .st-key-{key}_nav_input input::-webkit-inner-spin-button {{
-            -webkit-appearance: none; margin: 0;
-        }}
-        .st-key-{key}_nav_input div[data-testid="stNumberInput"] {{
-            width: 64px !important;
-        }}
-        .st-key-{key}_nav_input div[data-testid="stNumberInput"] > div {{
-            min-width: 0 !important;
-        }}
-        .st-key-{key}_nav_wrap {{
-            display: flex; align-items: center; gap: 4px;
-            justify-content: flex-end; padding-top: 4px;
-        }}
-        </style>""",
-        unsafe_allow_html=True,
-    )
-
-    prev_col, input_col, label_col, next_col = st.columns(
-        [1, 2, 2, 1], gap="small", vertical_alignment="center"
-    )
-
-    with prev_col:
-        if st.button("‹", key=f"{key}_prev", disabled=current <= 1,
-                     use_container_width=True):
-            st.session_state[state_key] = max(1, current - 1)
-            st.rerun()
-
-    with input_col:
-        with st.container(key=f"{key}_nav_input"):
-            jumped = st.number_input(
-                "page", min_value=1, max_value=total_pages,
-                value=current, step=1,
-                label_visibility="collapsed",
-                key=f"{key}_num",
-            )
-        if jumped != current:
-            st.session_state[state_key] = int(jumped)
-            st.rerun()
-
-    with label_col:
-        st.markdown(
-            f'<span style="font-size:13px;'
-            f'color:var(--taste-ink-soft);white-space:nowrap;">/ {total_pages}</span>',
-            unsafe_allow_html=True,
-        )
-
-    with next_col:
-        if st.button("›", key=f"{key}_next", disabled=current >= total_pages,
-                     use_container_width=True):
-            st.session_state[state_key] = min(total_pages, current + 1)
-            st.rerun()
-
-    return int(st.session_state[state_key])
 
 
 def render_page_navigator_windowed(total_pages: int, key: str) -> int:
@@ -150,40 +282,31 @@ def render_page_navigator_windowed(total_pages: int, key: str) -> int:
         return 1
 
     page_key = f"_pgnav_{key}"
-    win_key  = f"_pgwin_{key}"
+    win_key = f"_pgwin_{key}"
     if page_key not in st.session_state:
         st.session_state[page_key] = 1
     if win_key not in st.session_state:
         st.session_state[win_key] = 1
 
-    current   = int(st.session_state[page_key])
+    current = int(st.session_state[page_key])
 
-    # Window boundaries: 1–9, 10–19, 20–29, ..., 100–109, ...
-    # win_start: 1 for pages 1-9, then multiples of 10 (10, 20, 30...)
-    def _window_start_for(p: int) -> int:
-        return 1 if p < 10 else (p // 10) * 10
-
-    def _window_end_for(ws: int) -> int:
-        return min(ws + 8 if ws == 1 else ws + 9, total_pages)
-
-    win_start = _window_start_for(current)
-    win_end   = _window_end_for(win_start)
-    # Store win_start so prev/next can navigate
+    win_start = 1 if current < 10 else (current // 10) * 10
+    win_end = min(win_start + 8 if win_start == 1 else win_start + 9, total_pages)
     st.session_state[win_key] = win_start
 
-    def _go_prev_window():
+    def _go_prev_window() -> None:
         ws = int(st.session_state[win_key])
         new_win = 1 if ws <= 10 else ws - 10
-        st.session_state[win_key]  = new_win
+        st.session_state[win_key] = new_win
         st.session_state[page_key] = new_win
 
-    def _go_next_window():
+    def _go_next_window() -> None:
         ws = int(st.session_state[win_key])
         new_win = min((10 if ws == 1 else ws + 10), total_pages)
-        st.session_state[win_key]  = new_win
+        st.session_state[win_key] = new_win
         st.session_state[page_key] = new_win
 
-    def _go_page(p: int):
+    def _go_page(p: int) -> None:
         st.session_state[page_key] = p
 
     st.markdown(
@@ -210,157 +333,9 @@ def render_page_navigator_windowed(total_pages: int, key: str) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Annotation card
+# Badges & summary cards
 # ---------------------------------------------------------------------------
 
-_ANNOT_CATEGORIES = ["sdtm_mapping", "domain_label", "not_submitted", "note", "_exclude"]
-
-
-def render_annotation_card(
-    annot: AnnotationRecord,
-    index: int,
-    key_prefix: str,
-    on_save,    # callable(updated: AnnotationRecord) -> None
-    on_delete,  # callable() -> None
-) -> None:
-    """Use the same label layout as the annotation review panel."""
-    label = f"**{annot.form_name or annot.domain}** · {annot.content or annot.anchor_text}"
-    with st.container(key=f"annot_exp_{key_prefix}_{index}"):
-        with st.expander(label, expanded=False):
-            col1, col2 = st.columns(2)
-            with col1:
-                content = st.text_area(
-                    "Content", value=annot.content,
-                    key=f"{key_prefix}_{index}_content",
-                )
-                domain = st.text_input(
-                    "Domain", value=annot.domain,
-                    key=f"{key_prefix}_{index}_domain",
-                )
-                cat_idx = _ANNOT_CATEGORIES.index(annot.category) \
-                    if annot.category in _ANNOT_CATEGORIES else 0
-                category = st.selectbox(
-                    "Category", _ANNOT_CATEGORIES, index=cat_idx,
-                    key=f"{key_prefix}_{index}_category",
-                )
-            with col2:
-                anchor_text = st.text_input(
-                    "Anchor Text", value=annot.anchor_text,
-                    key=f"{key_prefix}_{index}_anchor",
-                )
-                form_name = st.text_input(
-                    "Form Name", value=annot.form_name,
-                    key=f"{key_prefix}_{index}_form",
-                )
-                visit = st.text_input(
-                    "Visit", value=annot.visit,
-                    key=f"{key_prefix}_{index}_visit",
-                )
-            btn_save, btn_del, _ = st.columns([1, 1, 4], gap="small")
-            with btn_save:
-                if st.button("Save", key=f"{key_prefix}_{index}_save",
-                             use_container_width=True):
-                    on_save(annot.model_copy(update={
-                        "content": content,
-                        "domain": domain,
-                        "category": category,
-                        "anchor_text": anchor_text,
-                        "form_name": form_name,
-                        "visit": visit,
-                    }))
-            with btn_del:
-                if st.button("Delete", key=f"{key_prefix}_{index}_del",
-                             use_container_width=True):
-                    on_delete()
-
-
-# ---------------------------------------------------------------------------
-# Field card
-# ---------------------------------------------------------------------------
-
-_FIELD_TYPES = ["text_field", "checkbox", "date_field", "table_row", "section_header"]
-
-
-def render_field_card(
-    field: FieldRecord,
-    index: int,
-    key_prefix: str,
-    on_save,    # callable(updated: FieldRecord) -> None
-    on_delete,  # callable() -> None
-) -> None:
-    """Use the same label layout as the field review panel."""
-    suffix = field.label if field.form_name else field.field_type
-    expander_label = f"**{field.form_name or field.label}** · {suffix}"
-    with st.container(key=f"field_exp_{key_prefix}_{index}"):
-        with st.expander(expander_label, expanded=False):
-            col1, col2 = st.columns(2)
-            with col1:
-                label_val = st.text_input(
-                    "Label", value=field.label,
-                    key=f"{key_prefix}_{index}_label",
-                )
-                form_name = st.text_input(
-                    "Form Name", value=field.form_name,
-                    key=f"{key_prefix}_{index}_form",
-                )
-                visit = st.text_input(
-                    "Visit", value=field.visit,
-                    key=f"{key_prefix}_{index}_visit",
-                )
-            with col2:
-                type_idx = _FIELD_TYPES.index(field.field_type) \
-                    if field.field_type in _FIELD_TYPES else 0
-                field_type = st.selectbox(
-                    "Field Type", _FIELD_TYPES, index=type_idx,
-                    key=f"{key_prefix}_{index}_type",
-                )
-            btn_save, btn_del, _ = st.columns([1, 1, 4], gap="small")
-            with btn_save:
-                if st.button("Save", key=f"{key_prefix}_{index}_save",
-                             use_container_width=True):
-                    on_save(field.model_copy(update={
-                        "label": label_val,
-                        "form_name": form_name,
-                        "visit": visit,
-                        "field_type": field_type,
-                    }))
-            with btn_del:
-                if st.button("Delete", key=f"{key_prefix}_{index}_del",
-                             use_container_width=True):
-                    on_delete()
-
-
-# ---------------------------------------------------------------------------
-# Annotation row (compact, design-spec style)
-# ---------------------------------------------------------------------------
-
-def render_annotation_row(
-    annot: AnnotationRecord,
-    index: int,
-    key_prefix: str,
-    on_delete,  # callable() -> None
-) -> None:
-    """Compact annotation row with room for the full label."""
-    domain = (annot.domain or annot.category or "—").upper()
-    title = annot.form_name or annot.content or "—"
-    subtitle = f"FreeText · Page {annot.page}"
-    if annot.anchor_text:
-        subtitle += f" · anchor: {annot.anchor_text}"
-    row_html = (
-        f'<span class="ui-badge">{escape(domain)}</span> {escape(title)}'
-        f'<div class="ui-label">{escape(subtitle)}</div>'
-    )
-    col_row, col_btn = st.columns([10, 1], gap="small")
-    with col_row:
-        st.markdown(row_html, unsafe_allow_html=True)
-    with col_btn:
-        if st.button("✕", key=f"{key_prefix}_{index}_del", help="Delete annotation"):
-            on_delete()
-
-
-# ---------------------------------------------------------------------------
-# Badges
-# ---------------------------------------------------------------------------
 
 def render_confidence_badge(confidence: float) -> None:
     """Render a monochrome progress-bar confidence widget (number above filled bar)."""
@@ -405,6 +380,12 @@ def render_totals(title: str, first: str, value: int | str, second: str, total: 
 # PDF utilities
 # ---------------------------------------------------------------------------
 
+
+def _pdf_stat_key(pdf_path: Path) -> tuple[str, int, int]:
+    stat_res = Path(pdf_path).stat()
+    return str(pdf_path), stat_res.st_mtime_ns, stat_res.st_size
+
+
 def _normalize_rect(rect: object) -> tuple[float, float, float, float] | tuple[()]:
     """Convert rect to a hash-safe 4-tuple of finite floats, or () when invalid."""
     if rect is None:
@@ -442,8 +423,7 @@ def _cached_page_dims_from_pdf(
 
 def get_page_dims_from_pdf(pdf_path: Path) -> dict[int, tuple[float, float]]:
     """Return {page_num (1-indexed): (width, height)} for all pages."""
-    stat_res = Path(pdf_path).stat()
-    return dict(_cached_page_dims_from_pdf(str(pdf_path), stat_res.st_mtime_ns, stat_res.st_size))
+    return dict(_cached_page_dims_from_pdf(*_pdf_stat_key(pdf_path)))
 
 
 @functools.lru_cache(maxsize=64)
@@ -491,13 +471,11 @@ def render_page_with_box(
     copy; the file is never saved.
     """
     try:
-        stat_res = Path(pdf_path).stat()
+        key = _pdf_stat_key(pdf_path)
     except OSError:
         return None
     return _cached_render_page_with_box(
-        str(pdf_path),
-        stat_res.st_mtime_ns,
-        stat_res.st_size,
+        *key,
         int(page_num),
         _normalize_rect(rect),
         int(width_px),
@@ -549,13 +527,11 @@ def render_pdf_page_png(
 ) -> bytes | None:
     """PNG of one 1-indexed page scaled to `target_height_px`, or None if unreadable/OOB."""
     try:
-        stat_res = Path(pdf_path).stat()
+        key = _pdf_stat_key(pdf_path)
     except OSError:
         return None
     return _cached_render_pdf_page_png(
-        str(pdf_path),
-        stat_res.st_mtime_ns,
-        stat_res.st_size,
+        *key,
         int(page_num),
         int(target_height_px),
     )
@@ -572,13 +548,13 @@ def _cached_pdf_page_count(path_str: str, mtime_ns: int, size: int) -> int:
 
 def get_pdf_page_count(pdf_path: Path) -> int:
     """Return total page count of a PDF."""
-    stat_res = Path(pdf_path).stat()
-    return _cached_pdf_page_count(str(pdf_path), stat_res.st_mtime_ns, stat_res.st_size)
+    return _cached_pdf_page_count(*_pdf_stat_key(pdf_path))
 
 
 # ---------------------------------------------------------------------------
 # Phase invalidation
 # ---------------------------------------------------------------------------
+
 
 def invalidate_phases(phase_numbers: list[int]) -> None:
     """Mark phases as incomplete and clear downstream state."""

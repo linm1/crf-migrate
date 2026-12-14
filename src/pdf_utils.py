@@ -12,18 +12,12 @@ def build_form_clusters_from_toc(
 ) -> dict[str, list[list[int]]]:
     """Return {norm_form_name: [[page,...], ...]} using PDF outline bookmarks.
 
-    Each top-level outline entry whose title repeats for the same form name
-    marks the start of a separate visit cluster. Pages between consecutive
-    entries (across all titles) belong to the cluster started by the most
-    recent entry. The final cluster extends to the last document page.
+    A title repeating in the outline marks a separate visit cluster; a cluster
+    runs to the page before the next entry (of any title), the last to the end.
+    Page contiguity alone cannot split back-to-back visits of one form.
 
-    Why: a target CRF may have multiple visit instances of the same form
-    occupying contiguous pages (e.g. scheduled + unscheduled visits of
-    "Neurological Exam" both on pages 188-203). Page contiguity alone cannot
-    split them; the PDF TOC encodes the visit boundary as a repeated bookmark.
-
-    Returns an empty dict when the PDF has no usable outline or cannot be
-    opened. Callers fall back to contiguity-based clustering in that case.
+    Returns {} when the PDF has no usable outline or cannot be opened; callers
+    then fall back to contiguity-based clustering.
     """
     try:
         doc = fitz.open(pdf_path)
@@ -117,35 +111,14 @@ def find_nearest_label(
     exclude_patterns: list[re.Pattern[str]] | None = None,
     max_vert_distance_px: float | None = None,
 ) -> tuple[str, list[float] | None]:
-    """Find the nearest left-column label to a marker rectangle.
+    """Find the nearest left-column label to a marker rectangle (no fitz needed).
 
-    Pure function — no PDF or fitz dependency. Accepts marker_rect as a plain
-    list[float] so it can be called from field_parser.py without fitz.Rect.
+    Candidates are blocks with x0 <= min(block x0) + left_column_tolerance_px that
+    match no exclude pattern and, when max_vert_distance_px is set, are within it.
+    Ranked by vertical gap (0 when overlapping), then by distance from block
+    center to marker top.
 
-    Algorithm:
-      1. Compute left-column threshold: min(block x0) + left_column_tolerance_px.
-      2. Filter to blocks whose x0 <= left_threshold (left column only).
-      3. For each candidate compute vert_dist = max(0, max(marker_y0, block_y0)
-         - min(marker_y1, block_y1)).  Zero when block overlaps annotation.
-      4. When max_vert_distance_px is set, discard candidates with
-         vert_dist > max_vert_distance_px.
-      5. Tie-break by abs(block_center_y - marker_y0) — prefers labels near the top of the annotation.
-      6. Skip blocks matching any of exclude_patterns.
-      7. Return (stripped text, rect) of best candidate, or ("", None) when none remain.
-
-    Args:
-        marker_rect: [x0, y0, x1, y1] bounding box of the annotation/marker.
-        text_blocks: Page text blocks, e.g. from get_text_blocks().
-        left_column_tolerance_px: Width added to the leftmost x0 to define the
-            left-column boundary.  Blocks with x0 beyond that boundary are ignored.
-        exclude_patterns: Pre-compiled patterns; matching blocks are skipped.
-            Pass None to apply no pattern filtering.
-        max_vert_distance_px: When provided, candidates whose vert_dist exceeds
-            this value are excluded.  Pass None (default) for no distance cap.
-
-    Returns:
-        (text, rect) where text is the label string and rect is its [x0,y0,x1,y1]
-        bounding box. Both are ("", None) when no candidate is found.
+    Returns (stripped text, rect), or ("", None) when no candidate remains.
     """
     prepared = prepare_label_candidates(text_blocks, left_column_tolerance_px, exclude_patterns)
     return find_nearest_label_prepared(marker_rect, prepared, max_vert_distance_px)
@@ -154,14 +127,11 @@ def find_nearest_label(
 def make_clean_page(page: fitz.Page) -> tuple[fitz.Document, fitz.Page]:
     """Create an in-memory single-page copy with all annotations removed.
 
-    PyMuPDF includes FreeText annotation content in the page text stream.
-    Deleting annotations from a temporary copy is the only reliable way to
-    obtain pure CRF text (form names, field labels) without annotation
-    contamination — geometric bbox heuristics are fragile because rendered
-    span boundaries do not reliably align with annotation rect boundaries.
+    PyMuPDF includes FreeText content in the page text stream; deleting the
+    annotations from a copy is the only reliable way to get pure CRF text (bbox
+    heuristics are fragile). The original is never mutated.
 
-    Returns (temp_doc, clean_page). Caller MUST close temp_doc when done.
-    The original page and its parent document are never mutated.
+    Returns (temp_doc, clean_page). Caller MUST close temp_doc.
     """
     temp_doc = fitz.open()
     temp_doc.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
@@ -193,17 +163,10 @@ def get_annotation_rects(
     page: fitz.Page,
     types: list[str] | None = None,
 ) -> list[fitz.Rect]:
-    """Return bounding rects for annotations on the page.
+    """Return bounding rects of the page's annotations, or [] on any failure.
 
-    Used to suppress spans that originate from annotation appearance streams
-    rather than native page content. Returns [] on any failure.
-
-    Args:
-        page: The page to inspect.
-        types: Optional list of annotation subtype strings to include (e.g.
-            ``["FreeText"]``).  When None, all annotation types are included.
-            Pass ``["FreeText"]`` to exclude AcroForm Widget rects so that
-            field labels near widget boundaries are not inadvertently filtered.
+    types filters by subtype (e.g. ["FreeText"], which keeps AcroForm Widget rects
+    from hiding nearby field labels); None includes all.
     """
     try:
         annots = page.annots()
@@ -225,9 +188,7 @@ def span_inside_annotation(
 ) -> bool:
     """Return True if >= threshold of the span's area overlaps any annotation rect.
 
-    FreeText annotation appearance text scores ~1.0 (fully inside its rect).
-    Native page text at a different position scores 0.0.
-    Uses arithmetic intersection to avoid fitz operator version differences.
+    Arithmetic intersection, to avoid fitz operator version differences.
     """
     if not annot_rects:
         return False
@@ -249,19 +210,10 @@ def get_text_blocks(
     page: fitz.Page,
     annot_rects: list[fitz.Rect] | None = None,
 ) -> list[TextBlock]:
-    """Extract all non-empty text spans from a page as TextBlock dicts.
+    """Extract all non-empty text spans of a page as TextBlock dicts, or [] on failure.
 
-    Uses PyMuPDF's 'dict' text extraction mode to capture per-span font
-    metadata. Silently returns an empty list on extraction failure.
-
-    Args:
-        page: The page to extract text from.
-        annot_rects: When provided, spans whose area overlaps any of these
-            rects by >= 30% are excluded. Pass the result of
-            get_annotation_rects(page) to suppress FreeText annotation
-            appearance text that PyMuPDF surfaces as ordinary text blocks.
-            When None, no filtering is applied (use on clean pages produced
-            by make_clean_page()).
+    annot_rects (from get_annotation_rects) drops spans >= 30% inside them, which
+    suppresses FreeText appearance text; pass None on clean pages.
     """
     blocks: list[TextBlock] = []
     try:

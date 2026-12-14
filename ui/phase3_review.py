@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import heapq
 import html as _html
-import threading
-import time
 from pathlib import Path
 
 import streamlit as st
@@ -22,16 +20,17 @@ from src.models import AnnotationRecord, FieldRecord, MatchRecord
 from src.pdf_utils import build_form_clusters_from_toc
 from src.session import Session
 from ui.components import (
-    render_breakdown,
-    render_totals,
     get_page_dims_from_pdf,
     invalidate_phases,
+    render_breakdown,
     render_confidence_badge,
+    render_csv_toolbar,
     render_match_type_badge,
     render_page_navigator_windowed,
     render_page_with_box,
+    render_totals,
+    run_with_loader,
 )
-from ui.loader import clear_loader, loader_html
 
 _DEFAULT_VISIT_BOOST: float = 5.0
 _DEFAULT_CROSS_FORM_THRESHOLD: float = 0.5
@@ -87,50 +86,20 @@ def _render_topbar_p3(
     matches: list[MatchRecord],
     session: Session | None,
 ) -> None:
-    """Topbar row: Export CSV and Import CSV buttons (Phase 2 style)."""
-    with st.container(key="page_toolbar"):
-        title, tb_export, tb_import_btn = st.columns([5, 1, 1])
-        title.header("Phase 3: Match Annotations to Fields")
-
-    with tb_export:
-        _p3_export_data: bytes = b""
-        if matches and session:
-            csv_path = session.workspace / "matches_export.csv"
-            export_matches_csv(matches, csv_path)
-            _p3_export_data = csv_path.read_bytes()
-        st.download_button(
-            "Export CSV",
-            data=_p3_export_data,
-            file_name="matches.csv",
-            mime="text/csv",
-            key="p3_export_btn",
-            use_container_width=True,
-            disabled=not bool(matches and session),
-        )
-
-    with tb_import_btn:
-        csv_upload = st.file_uploader(
-            "Import CSV",
-            type=["csv"],
-            key="p3_csv_upload",
-            label_visibility="collapsed",
-        )
-
-    if csv_upload is not None:
-        if not session:
-            st.error("No active session — cannot import.")
-        elif not matches:
-            st.info("Run matching first before importing a CSV.")
-        else:
-            csv_path = session.workspace / "matches_import.csv"
-            csv_path.write_bytes(csv_upload.read())
-            updated, flagged = import_matches_csv(csv_path, matches)
-            if flagged:
-                st.warning(f"{len(flagged)} matches missing from CSV.")
-            session.save_matches(updated)
-            st.session_state["matches"] = updated
-            invalidate_phases([4])
-            st.rerun()
+    """Topbar row: Export CSV and Import CSV buttons."""
+    render_csv_toolbar(
+        "Phase 3: Match Annotations to Fields",
+        "p3",
+        matches,
+        session,
+        "matches",
+        export_matches_csv,
+        import_matches_csv,
+        session.save_matches if session else (lambda _: None),
+        [4],
+        confirm_missing=False,
+        empty_import_message="Run matching first before importing a CSV.",
+    )
 
 
 def _render_action_card(
@@ -165,36 +134,21 @@ def _render_action_card(
             else:
                 source_pdf_path = st.session_state.get("source_pdf_path")
                 target_pdf_path = st.session_state.get("target_pdf_path")
-                _loader_ph = st.empty()
-                _loader_ph.html(loader_html("Running matching passes…"))
+                def _work() -> list[MatchRecord]:
+                    source_dims = get_page_dims_from_pdf(source_pdf_path) if source_pdf_path else {}
+                    target_dims = get_page_dims_from_pdf(target_pdf_path) if target_pdf_path else {}
+                    src_clusters = build_form_clusters_from_toc(source_pdf_path) if source_pdf_path else {}
+                    tgt_clusters = build_form_clusters_from_toc(target_pdf_path) if target_pdf_path else {}
+                    return match_annotations(
+                        annotations, fields, profile, source_dims, target_dims,
+                        source_form_clusters=src_clusters,
+                        target_form_clusters=tgt_clusters,
+                    )
 
-                _result: dict = {}
-
-                def _work() -> None:
-                    try:
-                        source_dims = get_page_dims_from_pdf(source_pdf_path) if source_pdf_path else {}
-                        target_dims = get_page_dims_from_pdf(target_pdf_path) if target_pdf_path else {}
-                        src_clusters = build_form_clusters_from_toc(source_pdf_path) if source_pdf_path else {}
-                        tgt_clusters = build_form_clusters_from_toc(target_pdf_path) if target_pdf_path else {}
-                        _result["matches"] = match_annotations(
-                            annotations, fields, profile, source_dims, target_dims,
-                            source_form_clusters=src_clusters,
-                            target_form_clusters=tgt_clusters,
-                        )
-                    except Exception as exc:
-                        _result["error"] = exc
-
-                _t = threading.Thread(target=_work, daemon=True)
-                _t.start()
-                while _t.is_alive():
-                    time.sleep(0.05)
-                _t.join()
-                clear_loader(_loader_ph)
-
-                if "error" in _result:
-                    st.error(f"Matching failed: {_result['error']}")
+                new_matches, err = run_with_loader("Running matching passes…", _work)
+                if err is not None:
+                    st.error(f"Matching failed: {err}")
                 else:
-                    new_matches = _result["matches"]
                     session.save_matches(new_matches)
                     st.session_state["matches"] = new_matches
                     st.session_state["phases_complete"][3] = True
@@ -397,18 +351,14 @@ def _render_match_rows(
                         st.markdown('<span class="p3-status-repairing">re-pairing</span>', unsafe_allow_html=True)
 
                 with col_action:
-                    if m.status == "approved":
-                        # ↺ button to re-open as re-pairing
-                        if st.button("Re-pair", key=f"p3_repairopen_{m.annotation_id}", help="Re-pair this match",
+                    if m.status in ("approved", "re-pairing"):
+                        help_text = "Re-pair this match" if m.status == "approved" else "Open re-pair panel"
+                        if st.button("Re-pair", key=f"p3_repairopen_{m.annotation_id}", help=help_text,
                                      use_container_width=True):
-                            idx = match_index.get(m.annotation_id)
-                            if idx is not None:
-                                updated_matches[idx] = m.model_copy(update={"status": "re-pairing"})
-                                st.session_state["_p3_drawer_id"] = m.annotation_id
-                                action_taken = True
-                    elif m.status == "re-pairing":
-                        if st.button("Re-pair", key=f"p3_repairopen_{m.annotation_id}", help="Open re-pair panel",
-                                     use_container_width=True):
+                            if m.status == "approved":
+                                idx = match_index.get(m.annotation_id)
+                                if idx is not None:
+                                    updated_matches[idx] = m.model_copy(update={"status": "re-pairing"})
                             st.session_state["_p3_drawer_id"] = m.annotation_id
                             action_taken = True
 

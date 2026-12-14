@@ -104,24 +104,21 @@ def render_profile_editor(profiles_dir: Path) -> None:
 # Draft management
 # ---------------------------------------------------------------------------
 
-def _load_profile_into_state(profiles_dir: Path, name: str) -> None:
-    profile_path = profiles_dir / f"{name}.yaml"
-    profile = load_profile(profile_path, profiles_dir)
-    st.session_state["profile"] = profile
-    st.session_state["profile_name"] = name
-    st.session_state["rule_engine"] = RuleEngine(profile)
+def _set_profile_draft(profile: Profile) -> None:
     profile_dump = profile.model_dump()
     st.session_state["draft_profile_data"] = copy.deepcopy(profile_dump)
     st.session_state["original_profile_data"] = copy.deepcopy(profile_dump)
 
 
+def _select_profile_name(name: str) -> None:
+    st.session_state["profile_name"] = name
+    st.session_state.pop("draft_profile_data", None)
+    st.session_state.pop("original_profile_data", None)
+
+
 def _reset_draft(profiles_dir: Path, name: str) -> None:
-    profile_path = profiles_dir / f"{name}.yaml"
     try:
-        profile = load_profile(profile_path, profiles_dir)
-        profile_dump = profile.model_dump()
-        st.session_state["draft_profile_data"] = copy.deepcopy(profile_dump)
-        st.session_state["original_profile_data"] = copy.deepcopy(profile_dump)
+        _set_profile_draft(load_profile(profiles_dir / f"{name}.yaml", profiles_dir))
     except Exception:
         st.session_state["draft_profile_data"] = {}
         st.session_state["original_profile_data"] = {}
@@ -140,9 +137,7 @@ def _duplicate_profile(profiles_dir: Path, source_name: str) -> None:
         raw = yaml.safe_load(f) or {}
     raw.setdefault("meta", {})["name"] = new_name
     dest_path.write_text(yaml.dump(raw, allow_unicode=True), encoding="utf-8")
-    st.session_state["profile_name"] = new_name
-    st.session_state.pop("draft_profile_data", None)
-    st.session_state.pop("original_profile_data", None)
+    _select_profile_name(new_name)
     st.success(f"Duplicated to '{new_name}'")
 
 
@@ -152,9 +147,7 @@ def _import_yaml(profiles_dir: Path, uploaded) -> None:
         name = raw.get("meta", {}).get("name", uploaded.name.replace(".yaml", "").replace(".yml", ""))
         dest = profiles_dir / f"{name}.yaml"
         dest.write_text(yaml.dump(raw, allow_unicode=True), encoding="utf-8")
-        st.session_state["profile_name"] = name
-        st.session_state.pop("draft_profile_data", None)
-        st.session_state.pop("original_profile_data", None)
+        _select_profile_name(name)
         st.success(f"Imported profile '{name}'")
     except Exception as e:
         st.error(f"Import failed: {e}")
@@ -217,29 +210,22 @@ def _render_classification_rules_tab(draft: dict, profiles_dir: Path, selected: 
                         )
                         new_cond[field] = val if val.strip() else None
                 with col2:
-                    for field in ["max_length", "min_length"]:
+                    for field in ("max_length", "min_length"):
                         raw_val = cond.get(field)
-                        val_str = str(raw_val) if raw_val is not None else ""
                         entered = st.text_input(
-                            field, value=val_str, key=f"rule_{i}_{field}"
+                            field,
+                            value="" if raw_val is None else str(raw_val),
+                            key=f"rule_{i}_{field}",
                         )
-                        if entered.strip():
-                            try:
-                                new_cond[field] = int(entered)
-                            except ValueError:
-                                new_cond[field] = None
-                        else:
+                        try:
+                            new_cond[field] = int(entered) if entered.strip() else None
+                        except ValueError:
                             new_cond[field] = None
-                    multi_line = st.checkbox(
-                        "multi_line", value=bool(cond.get("multi_line")),
-                        key=f"rule_{i}_multi_line"
-                    )
-                    new_cond["multi_line"] = multi_line or None
-                    fallback = st.checkbox(
-                        "fallback", value=bool(cond.get("fallback")),
-                        key=f"rule_{i}_fallback"
-                    )
-                    new_cond["fallback"] = fallback or None
+                    for field in ("multi_line", "fallback"):
+                        new_cond[field] = (
+                            st.checkbox(field, value=bool(cond.get(field)), key=f"rule_{i}_{field}")
+                            or None
+                        )
 
                 categories = ["sdtm_mapping", "domain_label", "not_submitted", "note", "_exclude"]
                 cat_idx = categories.index(cat) if cat in categories else 0
@@ -440,13 +426,36 @@ def _rgb_to_hex(r: float, g: float, b: float) -> str:
     )
 
 
+def _render_color_inputs(
+    label: str,
+    values: list | None,
+    default: list[float],
+    key_prefix: str,
+    disabled: bool,
+) -> list[float]:
+    rgb = list(values if values is not None else default)
+    if len(rgb) < 3:
+        rgb += [0.0] * (3 - len(rgb))
+    hex_color = _rgb_to_hex(float(rgb[0]), float(rgb[1]), float(rgb[2]))
+    st.markdown(
+        f'{label} (R, G, B): <span class="pe-swatch" style="background:{hex_color}"></span>',
+        unsafe_allow_html=True,
+    )
+    cols = st.columns(3)
+    return [
+        cols[i].number_input(
+            ch, 0.0, 1.0, float(rgb[i]), 0.01,
+            key=f"{key_prefix}_{ch.lower()}", disabled=disabled,
+        )
+        for i, ch in enumerate(("R", "G", "B"))
+    ]
+
+
 def _render_style_tab(draft: dict) -> None:
     config: dict = draft.get("style_defaults", {})
     st.markdown('<p class="pe-section-title">Style Defaults</p>', unsafe_allow_html=True)
 
     new_config: dict = dict(config)
-
-    # Source-style toggle
     use_source = st.toggle(
         "Use source annotation style",
         value=bool(config.get("use_source_style", False)),
@@ -456,10 +465,7 @@ def _render_style_tab(draft: dict) -> None:
              "When disabled, the unified style settings below are applied.",
     )
     new_config["use_source_style"] = use_source
-
     disabled = use_source
-
-
 
     new_config["font"] = config.get("font", "Arial,BoldItalic")
     new_config["font_size"] = st.number_input(
@@ -473,39 +479,12 @@ def _render_style_tab(draft: dict) -> None:
         key="style_domain_label_font_size",
         disabled=disabled,
     )
-
-    tc = list(config.get("text_color", [0.0, 0.0, 0.0]))
-    if len(tc) < 3:
-        tc = list(tc) + [0.0] * (3 - len(tc))
-    tc_hex = _rgb_to_hex(float(tc[0]), float(tc[1]), float(tc[2]))
-    st.markdown(
-        f'Text Color (R, G, B): <span class="pe-swatch" style="background:{tc_hex}"></span>',
-        unsafe_allow_html=True,
+    new_config["text_color"] = _render_color_inputs(
+        "Text Color", config.get("text_color"), [0.0, 0.0, 0.0], "style_tc", disabled
     )
-    tc_cols = st.columns(3)
-    new_tc = [
-        tc_cols[0].number_input("R", 0.0, 1.0, float(tc[0]), 0.01, key="style_tc_r", disabled=disabled),
-        tc_cols[1].number_input("G", 0.0, 1.0, float(tc[1]), 0.01, key="style_tc_g", disabled=disabled),
-        tc_cols[2].number_input("B", 0.0, 1.0, float(tc[2]), 0.01, key="style_tc_b", disabled=disabled),
-    ]
-    new_config["text_color"] = new_tc
-
-    bc = list(config.get("border_color", [0.75, 1.0, 1.0]))
-    if len(bc) < 3:
-        bc = list(bc) + [0.0] * (3 - len(bc))
-    bc_hex = _rgb_to_hex(float(bc[0]), float(bc[1]), float(bc[2]))
-    st.markdown(
-        f'Border Color (R, G, B): <span class="pe-swatch" style="background:{bc_hex}"></span>',
-        unsafe_allow_html=True,
+    new_config["border_color"] = _render_color_inputs(
+        "Border Color", config.get("border_color"), [0.75, 1.0, 1.0], "style_bc", disabled
     )
-    bc_cols = st.columns(3)
-    new_bc = [
-        bc_cols[0].number_input("R", 0.0, 1.0, float(bc[0]), 0.01, key="style_bc_r", disabled=disabled),
-        bc_cols[1].number_input("G", 0.0, 1.0, float(bc[1]), 0.01, key="style_bc_g", disabled=disabled),
-        bc_cols[2].number_input("B", 0.0, 1.0, float(bc[2]), 0.01, key="style_bc_b", disabled=disabled),
-    ]
-    new_config["border_color"] = new_bc
-
     draft["style_defaults"] = new_config
 
 
@@ -654,8 +633,6 @@ def _save_profile(profiles_dir: Path, name: str, draft: dict) -> None:
     profile = load_profile(profile_path, profiles_dir)
     st.session_state["profile"] = profile
     st.session_state["rule_engine"] = RuleEngine(profile)
-    profile_dump = profile.model_dump()
-    st.session_state["draft_profile_data"] = copy.deepcopy(profile_dump)
-    st.session_state["original_profile_data"] = copy.deepcopy(profile_dump)
+    _set_profile_draft(profile)
     st.success(f"Profile '{name}' saved.")
     st.rerun()

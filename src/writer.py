@@ -1,17 +1,19 @@
 """Phase 4: Write approved SDTM annotations to the target blank CRF PDF.
 
-Takes matches.json (Phase 3 output) and produces output_acrf.pdf with all
-approved/modified annotations placed, plus a qc_report dict summarising
-what was written, skipped, and left unmatched.
+Turns matches into output_acrf.pdf plus a qc_report dict summarising what was
+written, skipped, and left unmatched.
 """
-from pathlib import Path
-
-import math
 import re
+from pathlib import Path
 
 import fitz  # PyMuPDF
 
-from src.arrow_geometry import clamp_to_page, edge_midpoint_from_direction, hybrid_endpoint_placement
+from src.arrow_geometry import (
+    clamp_to_page,
+    edge_midpoint_from_direction,
+    hybrid_endpoint_placement,
+    is_valid_rect,
+)
 from src.models import AnnotationRecord, ArrowMatch, ArrowRecord, MatchRecord
 from src.profile_models import Profile
 
@@ -99,19 +101,12 @@ def _resolve_text_style(
     """Return (pymupdf_alias, pdf_standard_name, fontsize, text_color, is_bold,
     is_italic, display_family).
 
-    display_family is the clean, pre-normalisation family name (e.g. "Arial")
-    used only for /RC + /DS (Kofax resize-triggered AP regeneration reads font
-    weight/style/family from there) — it never changes pdf_standard_name, the
-    Base-14 name used for AP-stream/DA rendering.
+    display_family is the pre-normalisation family (e.g. "Arial"), used only for
+    /RC + /DS (Kofax's resize regeneration reads font there); rendering (AP/DA)
+    uses the Base-14 pdf_standard_name.
 
-    When profile.style_defaults.use_source_style is True:
-      - font weight/style/size/color come from the source annotation's StyleInfo
-      - font name is normalised to the closest Base-14 equivalent
-
-    When False (default — current behaviour):
-      - category-driven rules: domain_label uses bold, cross_reference uses cyan, etc.
-      - family bucket (Base-14 rendering) and display_family (/RC + /DS) both
-        come from profile.style_defaults.font
+    use_source_style=True takes weight/style/size/color from the source StyleInfo.
+    False (default) applies category rules with the profile font family.
     """
     sd = profile.style_defaults
 
@@ -135,14 +130,13 @@ def _resolve_text_style(
     return alias, pdf_name, sd.font_size, (0.0, 0.0, 0.0), False, False, display_family
 
 
-def _is_valid_rect(rect: list[float]) -> bool:
-    """Return True iff rect has 4 finite coords with positive width and height."""
-    return (
-        len(rect) == 4
-        and all(math.isfinite(v) for v in rect)
-        and rect[2] > rect[0]
-        and rect[3] > rect[1]
-    )
+_is_valid_rect = is_valid_rect
+
+
+def _fmt_pdf_float(v: float) -> str:
+    """Format a PDF number, trailing zeros stripped (PyMuPDF style)."""
+    s = f"{v:.6f}".rstrip("0").rstrip(".")
+    return s if s else "0"
 
 
 def write_annotations(
@@ -156,12 +150,8 @@ def write_annotations(
 ) -> dict:
     """Write approved annotations to target PDF. Returns qc_report dict.
 
-    arrows / arrow_matches are additive, trailing, default-None parameters —
-    existing positional call sites (tests, ui/phase4_review.py before this
-    feature) keep working unmodified. When provided, resolved arrow/line
-    connectors are written in a separate pass after the FreeText loop below
-    and before the existing /CL integrity assertion and doc.save() call —
-    neither of which changes.
+    arrows / arrow_matches are optional; resolved connectors are written after
+    the FreeText loop and before the /CL integrity check and save.
     """
     annot_by_id: dict[str, AnnotationRecord] = {a.id: a for a in annotations}
 
@@ -299,11 +289,8 @@ def _patch_ap_border_color(
 ) -> None:
     """Patch the AP stream RG operator to set the FreeText border stroke color.
 
-    PyMuPDF 1.26.x raises ValueError when border_color is passed to update()
-    for non-richtext FreeText annotations.  The AP stream approach is the only
-    reliable path: PyMuPDF encodes the border stroke as ``r g b RG`` in the AP
-    Form XObject.  We replace the existing RG triplet with the desired values.
-
+    PyMuPDF 1.26.x raises ValueError when border_color is passed to update() for
+    non-richtext FreeText, so rewriting the AP stream is the only reliable path.
     Must be called AFTER a.update() — update() regenerates the AP stream.
     """
     r, g, b = border_color
@@ -313,14 +300,8 @@ def _patch_ap_border_color(
     n_num = int(n_key[1].split()[0])
     stream = doc.xref_stream(n_num)
 
-    # AP stream encodes fill as ``R G B rg`` and border stroke as ``R G B RG``.
-    # Replace only the first RG occurrence (the border color line).
-    def _fmt(v: float) -> str:
-        # Format float: strip trailing zeros for compactness, match PyMuPDF style
-        s = f"{v:.6f}".rstrip("0").rstrip(".")
-        return s if s else "0"
-
-    replacement = f"{_fmt(r)} {_fmt(g)} {_fmt(b)} RG".encode()
+    # AP stream: fill is ``R G B rg``, border stroke ``R G B RG``. Replace only the first RG.
+    replacement = f"{_fmt_pdf_float(r)} {_fmt_pdf_float(g)} {_fmt_pdf_float(b)} RG".encode()
     patched = _AP_BORDER_RG_RE.sub(replacement, stream, count=1)
     doc.update_stream(n_num, patched)
 
@@ -328,13 +309,10 @@ def _patch_ap_border_color(
 # ---------------------------------------------------------------------------
 # Kofax Power PDF compatibility — /CL removal, /RC + /DS rich-content styling
 # ---------------------------------------------------------------------------
-# See CLAUDE.md ("FreeText annotation writing — critical PyMuPDF behavior") for
-# why these are required: PyMuPDF's add_freetext_annot() unconditionally emits
-# a spec-malformed /CL (callout-line geometry with no matching /IT), which
-# Kofax Power PDF interprets as a locked callout, blocking drag/resize
-# entirely. Kofax's resize-triggered AP-stream regeneration separately reads
-# font weight/style/family from /RC (rich content, XHTML) and /DS (default
-# style) rather than /DA — neither of which writer.py sets otherwise.
+# add_freetext_annot() always emits a spec-malformed /CL (callout geometry with
+# no /IT), which Kofax treats as a locked callout (no drag/resize). Kofax's
+# resize regeneration also reads font weight/style/family from /RC and /DS, not
+# /DA.
 
 _CL_LINE_RE = re.compile(r"/CL\s*\[[^\]]*\]\s*\n?")
 
@@ -374,8 +352,7 @@ def _build_rc(
     text_color: tuple[float, float, float],
 ) -> str:
     """XHTML fragment Kofax reads for font weight/style/family on resize-triggered
-    AP regeneration. Structurally identical to the validated diagnostic prototype
-    (tests/fixtures/generate_kofax_rc_variant.py:_build_rc).
+    AP regeneration. Matches tests/fixtures/generate_kofax_rc_variant.py:_build_rc.
     """
     css_family = _css_single_quoted_escape(family)
     style_parts = [f"font-size:{size:.2f}pt", f"font-family:'{_xml_escape(css_family)}'"]
@@ -409,11 +386,10 @@ def _write_rc_ds(
     is_bold: bool,
     is_italic: bool,
 ) -> None:
-    """Set /RC + /DS unconditionally, so Kofax's resize regeneration reads correct
-    font weight/style/family instead of falling back to regular. /RC and /DS are
-    top-level annotation-dict keys, untouched by a.update()'s /DA or /AP
-    regeneration, so call-order relative to update() doesn't matter — unlike
-    _apply_font_style/_patch_ap_border_color.
+    """Set /RC + /DS unconditionally so Kofax's resize keeps font weight/style/family.
+
+    update() never touches these keys, so their order relative to update() does
+    not matter (unlike _apply_font_style/_patch_ap_border_color).
     """
     rc = _build_rc(content, family, fontsize, is_bold, is_italic, text_color)
     ds = _build_ds(family, fontsize)
@@ -422,17 +398,11 @@ def _write_rc_ds(
 
 
 def _strip_cl(doc: fitz.Document, annot: fitz.Annot) -> None:
-    """Remove /CL (callout-line geometry) entirely from this annotation's object.
+    """Remove /CL entirely (Kofax reads it as a locked callout, ticket #4).
 
-    PyMuPDF's add_freetext_annot() unconditionally emits /CL with no matching /IT
-    (intent) — a spec-malformed combination Kofax Power PDF interprets as a locked
-    callout, blocking drag/resize entirely (ticket #4, CONFIRMED). Must run BEFORE
-    _write_rc_ds() so this regex never runs over an object that already contains
-    the much larger /RC string.
-
-    xref_set_key(xref, "CL", "null") is not sufficient — it nulls the value but
-    does not remove the key, and stale /CL bytes can survive a plain save. True
-    removal requires rewriting the object's raw text via update_object().
+    Must run BEFORE _write_rc_ds() so the regex never scans the large /RC string.
+    xref_set_key(xref, "CL", "null") is not enough (the key survives a save), so
+    the object's raw text is rewritten with update_object().
     """
     text = doc.xref_object(annot.xref)
     new_text, n_subs = _CL_LINE_RE.subn("", text)
@@ -450,15 +420,13 @@ def _write_single_annotation(
 ) -> None:
     """Add a FreeText annotation to the given page at target_rect.
 
-    Font, size, and text color follow SDTM guideline rules (category-driven).
-    Fill/background color is taken directly from the source annotation's
-    fill_color, falling back to cyan only when absent.
-    Border width and dash pattern are preserved from the source annotation.
+    Font, size and text color follow SDTM guideline (category) rules. Fill comes
+    from the source annotation (cyan when absent); border width and dashes are
+    preserved.
 
-    IMPORTANT: Never call xref_set_key on /C after update().  The /C key is
-    the fill color for FreeText annotations (PDF spec ISO 32000 Table 177).
-    update(fill_color=...) sets /C correctly; overwriting it breaks both the
-    fill color and the border color on viewer re-render.
+    IMPORTANT: never xref_set_key /C after update(). /C is the FreeText fill color
+    (ISO 32000 Table 177); update(fill_color=...) sets it, and overwriting it
+    breaks fill and border color on viewer re-render.
     """
     alias, pdf_name, fontsize, text_color, is_bold, is_italic, display_family = _resolve_text_style(annot, profile)
     fill = _clamp_rgb(annot.style.fill_color, _FALLBACK_FILL)
@@ -492,15 +460,8 @@ def _write_single_annotation(
 # ---------------------------------------------------------------------------
 # Arrow/line connector writing (Arrow/Line Connector Migration feature)
 # ---------------------------------------------------------------------------
-# Additive — nothing above this point changes. Runs after the FreeText loop
-# (which populates placed_rects above) and before the /CL integrity
-# assertion + doc.save() in write_annotations(), neither of which changes.
-#
-# Line annotations do not use the FreeText /C-is-fill / AP-stream-patching
-# machinery documented in CLAUDE.md — that machinery is specific to
-# FreeText's spec-malformed /CL and Kofax's /RC+/DS resize behavior. For a
-# Line annot, set_colors(stroke=...) is simply the line's visible color; no
-# equivalent gymnastics are needed here.
+# Runs after the FreeText loop has filled placed_rects. A Line annot needs none
+# of the FreeText gymnastics: set_colors(stroke=...) is its visible color.
 
 _ARROW_SKIP_HEAD_UNRESOLVED = "head_unresolved"
 _ARROW_SKIP_PARENT_NOT_WRITTEN = "parent_not_written"
@@ -588,27 +549,16 @@ def _patch_line_dashes(
     width: float,
     dashes: list[float],
 ) -> None:
-    """Patch the /BS dict to include a /D dash array for a Line annotation.
+    """Patch a Line annotation's /BS dict to include the /D dash array.
 
-    PyMuPDF 1.26.4's set_border(dashes=...) silently drops the dash array
-    for Line annotations — it writes /BS << /W .. /S /S >> with no /D key at
-    all (verified: /BS dict inspected immediately after set_border() has no
-    /D entry). This patches the dict-level style so annot.border["dashes"]
-    round-trips correctly after save/reopen. Call it BEFORE annot.update() so the regenerated /AP/N carries
-    the dash operator (see _write_single_arrow).
-
-    Line-only — never touches the FreeText /BS or AP-stream machinery.
+    PyMuPDF 1.26.4's set_border(dashes=...) silently drops /D for Line annots.
+    Call BEFORE annot.update() so the regenerated /AP/N carries the dash operator.
     """
     if not dashes:
         return
-    dash_str = " ".join(_fmt_dash(d) for d in dashes)
-    bs_value = f"<< /W {_fmt_dash(width)} /S /D /D [{dash_str}] >>"
+    dash_str = " ".join(_fmt_pdf_float(d) for d in dashes)
+    bs_value = f"<< /W {_fmt_pdf_float(width)} /S /D /D [{dash_str}] >>"
     doc.xref_set_key(annot.xref, "BS", bs_value)
-
-
-def _fmt_dash(v: float) -> str:
-    s = f"{v:.6f}".rstrip("0").rstrip(".")
-    return s if s else "0"
 
 
 def _write_arrows(
@@ -620,13 +570,10 @@ def _write_arrows(
     profile: Profile,
     page_cache: dict[int, fitz.Page] | None = None,
 ) -> dict:
-    """Write all resolved arrows as Line annotations. Returns additive QC keys.
+    """Write all resolved arrows as Line annotations; return additive QC keys.
 
-    Always returns arrows_total / arrows_written / arrows_skipped /
-    arrow_skipped_ids, even when arrows/arrow_matches are empty, so
-    build_qc_report's dict shape is stable whether or not this feature is
-    used. Each arrow is written inside its own try/except so one bad arrow
-    never aborts the whole pass (or the surrounding write_annotations call).
+    The keys are present even with no arrows, so the report shape is stable. Each
+    arrow has its own try/except so one bad arrow never aborts the pass.
     """
     arrows_by_id = {a.arrow_id: a for a in arrows}
     written = 0
@@ -657,11 +604,9 @@ def _write_arrows(
             skipped += 1
             skipped_ids.append({"arrow_id": arrow_match.arrow_id, "reason": reason})
 
-    # Additive QC (AHR-3): per-method *resolution* counts (tallied from
-    # arrow_matches, so a C-resolved arrow later skipped at write time still
-    # counts as C), plus the arrow_ids whose head resolved via the guarded
-    # fuzzy_on_page (B) pass — its ~2/88 wrong-row rate makes those the one
-    # path worth a human glance (AHR-2 §3: review_recommended).
+    # Method counts are per *resolution* (a C hit skipped at write still counts).
+    # fuzzy_on_page (B) has a ~2/88 wrong-row rate, so its written arrows are
+    # flagged for human review (AHR-2 §3).
     arrow_head_methods = {
         method: sum(1 for am in arrow_matches if am.head_match_method == method)
         for method in ("fuzzy_in_field", "transformed_proximity", "fuzzy_on_page", "unresolved")

@@ -17,7 +17,7 @@ def _make_stub(name: str) -> types.ModuleType:
     return mod
 
 
-for _dep in ["fitz", "rapidfuzz", "rapidfuzz.fuzz", "pdfplumber"]:
+for _dep in ["fitz", "rapidfuzz", "rapidfuzz.fuzz"]:
     if _dep not in sys.modules:
         sys.modules[_dep] = _make_stub(_dep)
 

@@ -2,7 +2,7 @@
 import re
 from typing import TypedDict
 
-from src.profile_models import Profile, RuleCondition, VisitRule
+from src.profile_models import Profile, RuleCondition
 
 
 class TextBlock(TypedDict):
@@ -52,21 +52,13 @@ class RuleEngine:
     ) -> str:
         """Apply form_name_rules to identify the CRF form title.
 
-        Evaluation order:
-          1. label_prefix: scan blocks for '<prefix>: <value>', return value.
-             Falls through to top-to-bottom scan if no block matches.
-          2. top_region_fraction pre-filter: when page_height is provided and
-             top_region_fraction is set, restrict candidates to blocks whose y0
-             is within the top N% of the true page height.  This prevents footer
-             text (stored at low y in some PDFs) from being picked up.
-          3. Top-to-bottom scan: sort remaining blocks by y0 (ascending) and
-             return the first block that passes min_font_size and exclude_patterns.
+        1. label_prefix: return <value> of the first '<prefix>: <value>' block.
+        2. top_region_fraction (with page_height): keep blocks whose y0 is in the top
+           N% of the true page height, so footer text stored at low y is not picked up.
+        3. Strategy scan: first block passing exclude_patterns (and, for
+           largest_bold_text, min_font_size).
 
-        Args:
-            text_blocks: Text blocks extracted from a clean (annotation-free) page.
-            page_height: True page height in PDF points from page.rect.height.
-                         Used to anchor top_region_fraction against a reliable
-                         denominator rather than the max y of text blocks.
+        page_height is page.rect.height, a reliable denominator unlike the max text y.
         """
         config = self._profile.form_name_rules
 
@@ -98,25 +90,11 @@ class RuleEngine:
         sorted_blocks = sorted(
             eligible, key=lambda b: (0 if b["bold"] else 1, -b["font_size"], b["rect"][1])
         )
-        for block in sorted_blocks:
-            text = block["text"].strip()
-            if not text:
-                continue
-            if block["font_size"] < config.min_font_size:
-                continue
-            if any(pat.search(text) for pat in self._form_name_excludes):
-                continue
-            return text
-
-        return ""
+        return self._first_form_name(sorted_blocks, config.min_font_size)
 
     def _scan_top_left_block(self, eligible: list[TextBlock]) -> str:
-        """Return the topmost left-column block that passes exclude_patterns.
-
-        Left-column threshold: min(block x0) + left_column_tolerance_px.
-        Blocks with x0 > threshold are excluded.  Remaining blocks are sorted
-        by y0 ascending; the first that passes exclude_patterns is returned.
-        min_font_size is intentionally ignored by this strategy.
+        """Return the topmost left-column block (x0 <= min x0 + tolerance) that passes
+        exclude_patterns. min_font_size is intentionally ignored by this strategy.
         """
         if not eligible:
             return ""
@@ -124,10 +102,17 @@ class RuleEngine:
         min_x0 = min(b["rect"][0] for b in eligible)
         left_threshold = min_x0 + tolerance
         left_column = [b for b in eligible if b["rect"][0] <= left_threshold]
-        sorted_blocks = sorted(left_column, key=lambda b: b["rect"][1])
-        for block in sorted_blocks:
+        return self._first_form_name(sorted(left_column, key=lambda b: b["rect"][1]))
+
+    def _first_form_name(
+        self, blocks: list[TextBlock], min_font_size: float | None = None
+    ) -> str:
+        """Return the first non-empty, non-excluded block text, or ""."""
+        for block in blocks:
             text = block["text"].strip()
             if not text:
+                continue
+            if min_font_size is not None and block["font_size"] < min_font_size:
                 continue
             if any(pat.search(text) for pat in self._form_name_excludes):
                 continue
@@ -213,9 +198,6 @@ class RuleEngine:
             groups = regex_match.groups()
             if not groups or groups[0] not in self._profile.domain_codes:
                 return False
-
-        if cond.fallback:
-            return True
 
         return True
 

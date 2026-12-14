@@ -20,11 +20,9 @@ SRC = ROOT / "src"
 PROFILES = ROOT / "profiles"
 
 # PyMuPDF is AGPL-3.0; adding another PDF library needs explicit approval.
-LOCKED_DEPS = {"pymupdf", "pdfplumber", "rapidfuzz", "numpy", "pyyaml",
-               "streamlit", "pydantic", "openpyxl"}
+LOCKED_DEPS = {"pymupdf", "rapidfuzz", "numpy", "pyyaml", "streamlit", "pydantic"}
 # import name -> allowed.
-ALLOWED_THIRD_PARTY = {"fitz", "pdfplumber", "rapidfuzz", "numpy", "yaml",
-                       "streamlit", "pydantic", "openpyxl", "src", "ui"}
+ALLOWED_THIRD_PARTY = {"fitz", "rapidfuzz", "numpy", "yaml", "streamlit", "pydantic", "src", "ui"}
 # "Helv" is the AcroForm default name PyMuPDF writes for regular text; style aliases (hebo/heit/hebi) break viewers.
 BASE14_FONTS = {"Helv", *(f"{fam}{sfx}" for fam in ("Helvetica", "Courier")
                                   for sfx in ("", "-Bold", "-Oblique", "-BoldOblique")),

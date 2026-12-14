@@ -1,7 +1,5 @@
 """Phase 4: Output generation UI."""
 import json
-import threading
-import time
 from pathlib import Path
 
 import streamlit as st
@@ -13,8 +11,8 @@ from ui.components import (
     get_pdf_page_count,
     render_page_navigator_windowed,
     render_pdf_page_png,
+    run_with_loader,
 )
-from ui.loader import clear_loader, loader_html
 
 
 def render_phase4() -> None:
@@ -96,51 +94,36 @@ def _render_topbar(matches: list[MatchRecord]) -> None:
         disabled = not session or target_pdf_path is None or not target_pdf_path.exists()
         if st.button("Generate", key="p4_generate_btn", type="primary", use_container_width=True, disabled=disabled):
             out_path = session.workspace / "output_acrf.pdf"
-            _loader_ph = st.empty()
-            _loader_ph.html(loader_html("Writing annotations to target PDF…"))
+            def _work() -> tuple[list, dict]:
+                # Arrow resolution runs here, at Generate time, against the
+                # final approved `matches` — not at Phase 3 — so a manual
+                # re-pair or batch approve made just before clicking
+                # Generate is always reflected (no staleness window).
+                # Re-check profile.arrows.enabled here (not just at
+                # extraction) so switching to a profile with arrows
+                # disabled — without re-running Phase 1 — doesn't emit
+                # connectors from a stale session-state arrows list.
+                active_arrows = arrows if profile.arrows.enabled else []
+                arrow_matches = resolve_arrows(
+                    active_arrows, matches, fields, target_pdf_path, profile,
+                    annotations=annotations,
+                )
+                qc_report = write_annotations(
+                    target_pdf_path,
+                    out_path,
+                    matches,
+                    annotations,
+                    profile,
+                    arrows=active_arrows,
+                    arrow_matches=arrow_matches,
+                )
+                return arrow_matches, qc_report
 
-            _result: dict = {}
-
-            def _work() -> None:
-                try:
-                    # Arrow resolution runs here, at Generate time, against the
-                    # final approved `matches` — not at Phase 3 — so a manual
-                    # re-pair or batch approve made just before clicking
-                    # Generate is always reflected (no staleness window).
-                    # Re-check profile.arrows.enabled here (not just at
-                    # extraction) so switching to a profile with arrows
-                    # disabled — without re-running Phase 1 — doesn't emit
-                    # connectors from a stale session-state arrows list.
-                    active_arrows = arrows if profile.arrows.enabled else []
-                    arrow_matches = resolve_arrows(
-                        active_arrows, matches, fields, target_pdf_path, profile,
-                        annotations=annotations,
-                    )
-                    _result["arrow_matches"] = arrow_matches
-                    _result["qc_report"] = write_annotations(
-                        target_pdf_path,
-                        out_path,
-                        matches,
-                        annotations,
-                        profile,
-                        arrows=active_arrows,
-                        arrow_matches=arrow_matches,
-                    )
-                except Exception as exc:
-                    _result["error"] = exc
-
-            _t = threading.Thread(target=_work, daemon=True)
-            _t.start()
-            while _t.is_alive():
-                time.sleep(0.05)
-            _t.join()
-            clear_loader(_loader_ph)
-
-            if "error" in _result:
-                st.error(f"Output generation failed: {_result['error']}")
+            res, err = run_with_loader("Writing annotations to target PDF…", _work)
+            if err is not None:
+                st.error(f"Output generation failed: {err}")
             else:
-                qc_report = _result["qc_report"]
-                arrow_matches = _result["arrow_matches"]
+                arrow_matches, qc_report = res
                 session.save_qc_report(qc_report)
                 session.save_arrow_matches(arrow_matches)
                 st.session_state["output_pdf_path"] = out_path
