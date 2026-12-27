@@ -1,4 +1,4 @@
-"""App-level user preferences, kept in one small JSON file outside any workspace."""
+"""App-level user preferences persisted atomically outside workspaces."""
 import os
 import tempfile
 from pathlib import Path
@@ -14,7 +14,6 @@ class Preferences(BaseModel):
 
 
 def load_preferences(path: Path = PREFERENCES_PATH) -> Preferences:
-    """Return saved preferences; defaults if the file is missing, unreadable or invalid."""
     try:
         return Preferences.model_validate_json(path.read_bytes())
     except (OSError, ValidationError):
@@ -22,7 +21,6 @@ def load_preferences(path: Path = PREFERENCES_PATH) -> Preferences:
 
 
 def save_preferences(prefs: Preferences, path: Path = PREFERENCES_PATH) -> None:
-    """Write atomically, so a crash or a second tab never leaves a half-written file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".preferences.", suffix=".tmp")
     try:

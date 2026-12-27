@@ -4,6 +4,8 @@ CRF-Migrate moves SDTM annotations from an annotated CRF (aCRF) to a new version
 
 It runs on your own computer as a local web app. Your PDFs stay on your machine.
 
+New here? Open [docs/guide.html](docs/guide.html) in your browser after you download the project. It explains every feature, with pictures or diagrams for over 80% of them, and works offline.
+
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Streamlit](https://img.shields.io/badge/streamlit-1.49%2B-red)
 
@@ -13,9 +15,9 @@ It runs on your own computer as a local web app. Your PDFs stay on your machine.
 
 - **Reads your existing aCRF.** It pulls out every SDTM annotation with its form, visit, nearby field label and style. It also picks up the arrow connectors that point from an annotation to a field.
 - **Reads the new blank CRF.** It finds each form and its fields: text fields, dates, checkboxes and section headers.
-- **Matches annotations to fields.** When the label is the same (same spelling and case) on the same form, it is an exact match and is approved for you. Similar labels become fuzzy matches. When no label fits but the form still exists, it falls back to the annotation's position on the page. Otherwise the annotation is left unmatched. Domain labels always fall back to the same spot on the same page number. Anything that is not exact waits for your review.
+- **Matches annotations to fields.** When the label is the same (same spelling and case) on the same form, it is an exact match and is approved for you. Similar labels become fuzzy matches. When no label fits but the form still exists, it falls back to the annotation's position on the page. Otherwise the annotation is left unmatched. If a domain label is still unmatched after the label passes, it falls back to the same page number at its old spot (clamped to the page bounds). Anything that is not exact waits for your review.
 - **Lets you fix the pairings.** The Re-pair window shows the old page and the new page side by side, with suggested fields and a search by form. **Zoom to box** zooms both pages in on the annotation.
-- **Writes the new aCRF.** You get a PDF with the approved annotations and arrows in place, plus a QC report that lists what was written, skipped or still waiting for review.
+- **Writes the new aCRF.** You get a PDF with the approved annotations and arrows in place, plus a QC report with written and skipped counts and the IDs of unmatched, re-pairing and placement-adjusted notes.
 - **Adapts to your CRF style through profiles.** Rules for sorting annotations, finding form names and visits, matching thresholds and output style all live in a profile, which you edit in the app. No code changes are needed.
 - **Lets you edit in bulk.** Phases 1, 2 and 3 can export their records to CSV and import them back after you edit them in Excel.
 - **Keeps each study separate.** Every workspace keeps its own files, and you can switch, rename or delete workspaces from the sidebar.
@@ -81,7 +83,7 @@ Open **Profile Editor** to look at the rules or change them:
 | Visits | Patterns that turn page header text into visit names |
 | Form Name | How the form name of each source annotation is found, for example the largest bold text in the top part of the page |
 | Matching | How close a label must be for a fuzzy match on the same form or across forms, and the confidence scores given to exact and position-only matches |
-| Style | Font sizes and colors of the output annotations, or **Use source annotation style** to keep the original look |
+| Style | Font sizes of the output annotations, or **Use source annotation style** to keep the original look (Text Color and Border Color are saved in the profile, but not applied by the writer in this version) |
 | YAML | The whole profile as YAML, with **Download YAML** |
 
 **Duplicate** copies the current profile so you can make your own. **Import** loads a profile from a YAML file. Your changes are kept as a draft until you click **Save**.
@@ -156,6 +158,8 @@ pytest
 ```
 
 The app starts from `app.py`. The pages are in `ui/`, the extraction, matching and writing code is in `src/`, the profiles are in `profiles/`, and the tests are in `tests/`.
+
+When you change the app, update `docs/guide.html` in the same pull request: check the prose, screenshots, feature list and "What changed" section by hand, then update its fingerprints. `tests/test_guide.py` fails on unupdated fingerprints, missing or removed UI labels, broken feature links, or remote assets.
 
 ## License
 

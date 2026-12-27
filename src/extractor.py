@@ -1,731 +1,288 @@
-"""Phase 1: Extract SDTM annotations from source aCRF PDF.
-
-Uses PyMuPDF (fitz) for annotation extraction and the configured rule engine
-for classification, form name extraction, and visit detection.
-"""
+"""Phase 1: Extract SDTM annotations and Line arrows from source aCRF PDF."""
 import hashlib
 import re
 import uuid
 import warnings
+from collections import defaultdict
 from pathlib import Path
 
 import fitz  # PyMuPDF
 
 from src.arrow_geometry import classify_endpoints, is_duplicate_arrow, nearest_annotation_to_point
 from src.models import AnnotationRecord, ArrowRecord, ArrowStyle, StyleInfo
-from src.pdf_utils import find_nearest_label, get_text_blocks, make_clean_page
+from src.pdf_utils import (
+    PreparedLabel, find_nearest_in_prepared, find_nearest_label,
+    get_clean_text_blocks, get_text_blocks, make_clean_page, prepare_left_column_blocks,
+)
 from src.profile_models import Profile
 from src.rule_engine import RuleEngine, TextBlock
 
-# FreeText annotation subtype value in PyMuPDF
-_FREETEXT_SUBTYPE = "FreeText"
-_ANCHOR_CHECKBOX_RE = re.compile(
-    r"^\s*(yes|no|y\s*/\s*n|yes\s*/\s*no)\s*$|[□☐☑✓✗]",
-    re.IGNORECASE,
-)
-_DEVICE_RGB_PATTERN = re.compile(r"([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+rg")
-_RC_RGB_COLOR_PATTERN = re.compile(
-    r"rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)",
-    re.IGNORECASE,
-)
-_RC_COLOR_DECL_PATTERN = re.compile(
-    r"(?<![-\w])color\s*:\s*(#[0-9a-fA-F]{3}\b|#[0-9a-fA-F]{6}\b|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))",
-    re.IGNORECASE,
-)
-_RC_STYLE_ATTR_PATTERN = re.compile(r'style\s*=\s*"([^"]*)"', re.IGNORECASE)
-_RC_FONT_FAMILY_DECL_PATTERN = re.compile(r"font-family\s*:\s*([^;]+)", re.IGNORECASE)
-_RC_FONT_SIZE_DECL_PATTERN = re.compile(r"font-size\s*:\s*(\d+(?:\.\d+)?)pt", re.IGNORECASE)
-_RC_FONT_WEIGHT_DECL_PATTERN = re.compile(r"font-weight\s*:\s*([^;\s]+)", re.IGNORECASE)
-_RC_FONT_STYLE_DECL_PATTERN = re.compile(r"font-style\s*:\s*([^;\s]+)", re.IGNORECASE)
-_DEDUP_CATEGORY_PRIORITY: tuple[str, ...] = (
-    "sdtm_mapping",
-    "domain_label",
-    "cross_reference",
-    "note",
-)
-_DEDUP_HIGH_OVERLAP_IOU = 0.95
-_DEDUP_HIGH_OVERLAP_SMALLER_COVERAGE = 0.96
+_ANCHOR_CHECKBOX_RE = re.compile(r"^\s*(yes|no|y\s*/\s*n|yes\s*/\s*no)\s*$|[□☐☑✓✗]", re.IGNORECASE)
+_DA_FONT_RE = re.compile(r"/(\S+)\s+(\d+(?:\.\d+)?)\s+Tf")
+_DEVICE_RGB_RE = re.compile(r"([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+rg")
+_AP_STROKE_RGB_PATTERN = re.compile(r"([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+RG\b")
+_RC_RGB_RE = re.compile(r"rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)", re.IGNORECASE)
+_RC_COLOR_RE = re.compile(r"(?<![-\w])color\s*:\s*(#[0-9a-fA-F]{3}\b|#[0-9a-fA-F]{6}\b|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))", re.IGNORECASE)
+_RC_STYLE_ATTR_RE = re.compile(r'style\s*=\s*"([^"]*)"', re.IGNORECASE)
+_RC_FAMILY_RE = re.compile(r"font-family\s*:\s*([^;]+)", re.IGNORECASE)
+_RC_SIZE_RE = re.compile(r"font-size\s*:\s*(\d+(?:\.\d+)?)pt", re.IGNORECASE)
+_RC_WEIGHT_RE = re.compile(r"font-weight\s*:\s*([^;\s]+)", re.IGNORECASE)
+_RC_FSTYLE_RE = re.compile(r"font-style\s*:\s*([^;\s]+)", re.IGNORECASE)
+_DEDUP_CATEGORY_PRIORITY = ("sdtm_mapping", "domain_label", "cross_reference", "note")
+_DEDUP_HIGH_OVERLAP_IOU, _DEDUP_HIGH_OVERLAP_SMALLER_COVERAGE = 0.95, 0.96
+_LINE_ANNOT_TYPE_CODE, _HEAD_ROW_TOLERANCE_PT, _HEAD_OFF_ROW_REACH_PT = 3, 4.0, 12.0
 
 
-def extract_annotations(
-    pdf_path: Path,
-    profile: Profile,
-    rule_engine: RuleEngine,
-) -> list[AnnotationRecord]:
-    """Extract and classify all SDTM annotations from a source aCRF PDF.
-
-    Opens pdf_path, iterates every page, and processes each annotation through
-    the annotation filter and rule engine.  Returns a list of AnnotationRecord,
-    excluding annotations that the rule engine classifies as '_exclude' or that
-    the annotation_filter rejects.
-    """
+def extract_annotations(pdf_path: Path, profile: Profile, rule_engine: RuleEngine) -> list[AnnotationRecord]:
+    """Extract, classify, and deduplicate SDTM annotations from a source aCRF PDF."""
     doc = fitz.open(str(pdf_path))
     try:
-        records: list[AnnotationRecord] = []
-        for page_index in range(doc.page_count):
-            page = doc[page_index]
-            page_num = page_index + 1
-            page_records = _process_page(page, page_num, profile, rule_engine)
-            records.extend(page_records)
+        records = [r for i in range(doc.page_count) for r in _process_page(doc[i], i + 1, profile, rule_engine)]
     finally:
         doc.close()
     return _dedup_annotations(records)
 
 
-def get_page_text_blocks(pdf_path: Path, page_num: int) -> list[TextBlock]:
-    """Return annotation-free text blocks for one page of a PDF.
-
-    Opens pdf_path, creates a temporary annotation-free copy of the requested
-    page, and returns the extracted text blocks. Intended for the UI to preview
-    the clean CRF text used for form-name and anchor-text extraction.
-
-    Args:
-        pdf_path: Path to the source PDF.
-        page_num: 1-based page number.
-    """
-    doc = fitz.open(str(pdf_path))
-    try:
-        page = doc[page_num - 1]
-        temp_doc, clean_page = make_clean_page(page)
-        try:
-            return get_text_blocks(clean_page)
-        finally:
-            temp_doc.close()
-    finally:
-        doc.close()
-
-
 def _make_clean_page(page: fitz.Page) -> tuple[fitz.Document, fitz.Page]:
-    """Delegate to pdf_utils.make_clean_page (kept for backwards compatibility)."""
     return make_clean_page(page)
 
 
-def _process_page(
-    page: fitz.Page,
-    page_num: int,
-    profile: Profile,
-    rule_engine: RuleEngine,
-) -> list[AnnotationRecord]:
-    """Process all annotations on a single page.
+def _get_text_blocks(page: fitz.Page) -> list[TextBlock]:
+    return get_text_blocks(page)
 
-    Creates a temporary annotation-free copy of the page for text extraction
-    so that SDTM annotation content never pollutes form-name, visit, or
-    anchor-text extraction.  Annotations are then processed from the original
-    (unmodified) page.
-    """
-    temp_doc, clean_page = _make_clean_page(page)
-    try:
-        text_blocks = _get_text_blocks(clean_page)
-    finally:
-        temp_doc.close()
-    page_text = " ".join(b["text"] for b in text_blocks)
-    form_name = rule_engine.extract_form_name(text_blocks, page_height=page.rect.height)
-    visit = rule_engine.extract_visit(page_text)
 
-    records: list[AnnotationRecord] = []
-    for annot in page.annots():
-        record = _process_annotation(
-            annot, page_num, form_name, visit, profile, rule_engine, text_blocks
-        )
-        if record is not None:
-            records.append(record)
-    return records
+def _process_page(page: fitz.Page, page_num: int, profile: Profile, rule_engine: RuleEngine) -> list[AnnotationRecord]:
+    annots = list(page.annots() or ())
+    if not annots:
+        return []
+    blocks = get_clean_text_blocks(page)
+    form_name = rule_engine.extract_form_name(blocks, page_height=page.rect.height)
+    visit = rule_engine.extract_visit(" ".join(b["text"] for b in blocks))
+    prepared = prepare_left_column_blocks(
+        blocks, profile.anchor_text_config.left_column_tolerance_px,
+        list(rule_engine.anchor_exclude_patterns) + [_ANCHOR_CHECKBOX_RE],
+    )
+    out = (_process_annotation(a, page_num, form_name, visit, profile, rule_engine, blocks, prepared) for a in annots)
+    return [r for r in out if r is not None]
 
 
 def _process_annotation(
-    annot: fitz.Annot,
-    page_num: int,
-    form_name: str,
-    visit: str,
-    profile: Profile,
-    rule_engine: RuleEngine,
-    text_blocks: list[TextBlock],
+    annot: fitz.Annot, page_num: int, form_name: str, visit: str, profile: Profile,
+    rule_engine: RuleEngine, text_blocks: list[TextBlock], prepared_labels: list[PreparedLabel] | None = None,
 ) -> AnnotationRecord | None:
-    """Process a single annotation; returns None if it should be excluded.
-
-    Applies annotation_filter first (subtype, empty content), then classifies
-    via the rule engine.  Annotations whose category is '_exclude' are dropped.
-    """
-    info = annot.info
-    # annot.type is a tuple like (2, 'FreeText') or (0, 'Text')
-    subtype = annot.type[1] if annot.type else ""
-
-    # --- annotation_filter: include_types ---
-    af = profile.annotation_filter
+    subtype, af = (annot.type[1] if annot.type else ""), profile.annotation_filter
     if af.include_types and subtype not in af.include_types:
         return None
-
+    info = annot.info
     content = info.get("content", "") or ""
-
-    # --- annotation_filter: exclude_empty / min_content_length ---
     if af.exclude_empty and len(content) < af.min_content_length:
         return None
-
-    subject = info.get("subject", "") or ""
-    style = _parse_style(annot, profile)
-    rect = list(annot.rect)  # [x0, y0, x1, y1]
-    rotation = _safe_rotation(annot)
-
-    # --- classification ---
-    classify_content = content.strip()
-    category, matched_rule = rule_engine.classify(classify_content, subject)
+    subject, clean_content = info.get("subject", "") or "", content.strip()
+    category, matched_rule = rule_engine.classify(clean_content, subject)
     if category == "_exclude":
         return None
-
-    anchor_text, anchor_rect = _extract_anchor_text(
-        annot.rect, profile, text_blocks,
-        exclude_patterns=rule_engine.anchor_exclude_patterns,
+    r = annot.rect
+    anchor_text, anchor_rect = (
+        find_nearest_in_prepared([r.x0, r.y0, r.x1, r.y1], prepared_labels) if prepared_labels is not None
+        else _extract_anchor_text(r, profile, text_blocks, exclude_patterns=rule_engine.anchor_exclude_patterns)
     )
-
-    return AnnotationRecord(
-        id=str(uuid.uuid4()),
-        page=page_num,
-        content=classify_content,
-        domain=subject,
-        category=category,
-        matched_rule=matched_rule,
-        rect=rect,
-        anchor_text=anchor_text,
-        anchor_rect=anchor_rect,
-        form_name=form_name,
-        visit=visit,
-        style=style,
-        rotation=rotation,
-    )
-
-
-def _safe_rotation(annot: fitz.Annot) -> int:
-    """Return annotation rotation as int, defaulting to 0 on any error."""
     try:
-        rot = annot.rotation
-        return int(rot) if rot is not None else 0
+        rot = int(annot.rotation) if annot.rotation is not None else 0
     except Exception:
-        return 0
-
-
-def _rect_area(rect: list[float]) -> float:
-    """Return the area of a PDF rect, clamped to zero for invalid dimensions."""
-    return max(0.0, rect[2] - rect[0]) * max(0.0, rect[3] - rect[1])
-
-
-def _rect_intersection_area(left: list[float], right: list[float]) -> float:
-    """Return the overlapping area between two rects."""
-    x0 = max(left[0], right[0])
-    y0 = max(left[1], right[1])
-    x1 = min(left[2], right[2])
-    y1 = min(left[3], right[3])
-    if x1 <= x0 or y1 <= y0:
-        return 0.0
-    return (x1 - x0) * (y1 - y0)
+        rot = 0
+    return AnnotationRecord(
+        id=str(uuid.uuid4()), page=page_num, content=clean_content, domain=subject, category=category,
+        matched_rule=matched_rule, rect=list(r), anchor_text=anchor_text, anchor_rect=anchor_rect,
+        form_name=form_name, visit=visit, style=_parse_style(annot, profile), rotation=rot,
+    )
 
 
 def _rects_highly_overlap(left: list[float], right: list[float]) -> bool:
-    """Return True when two rects are effectively the same annotation footprint."""
-    intersection = _rect_intersection_area(left, right)
-    if intersection == 0.0:
+    x0, y0, x1, y1 = max(left[0], right[0]), max(left[1], right[1]), min(left[2], right[2]), min(left[3], right[3])
+    if x1 <= x0 or y1 <= y0:
         return False
-
-    left_area = _rect_area(left)
-    right_area = _rect_area(right)
-    if left_area == 0.0 or right_area == 0.0:
-        return False
-
-    smaller_coverage = intersection / min(left_area, right_area)
-    if smaller_coverage >= _DEDUP_HIGH_OVERLAP_SMALLER_COVERAGE:
-        return True
-    union = left_area + right_area - intersection
-    return (intersection / union) >= _DEDUP_HIGH_OVERLAP_IOU
-
-
-def _warn_duplicate_group(
-    page: int,
-    detail: str,
-    group_size: int,
-    winner: AnnotationRecord,
-) -> None:
-    """Emit a stable duplicate warning for a deduped annotation group."""
-    warnings.warn(
-        "Duplicate annotations at "
-        f"page={page}; {detail}; group_size={group_size}; "
-        f"keeping category={winner.category!r} with content={winner.content!r}.",
-        UserWarning,
-        stacklevel=3,
-    )
-
-
-def _filter_winning_records(
-    records: list[AnnotationRecord],
-    winning_ids: set[str],
-) -> list[AnnotationRecord]:
-    """Preserve original extraction order while keeping only chosen winners."""
-    return [record for record in records if record.id in winning_ids]
-
-
-def _overlap_signature(record: AnnotationRecord) -> tuple[int | str, ...]:
-    """Return the narrow signature used for overlap-based duplicate detection."""
-    return (
-        record.page,
-        record.content,
-        record.category,
-        record.domain,
-        record.anchor_text,
-        record.form_name,
-        record.visit,
-    )
+    inter = (x1 - x0) * (y1 - y0)
+    la = max(0.0, left[2] - left[0]) * max(0.0, left[3] - left[1])
+    ra = max(0.0, right[2] - right[0]) * max(0.0, right[3] - right[1])
+    return la > 0 and ra > 0 and (inter / min(la, ra) >= _DEDUP_HIGH_OVERLAP_SMALLER_COVERAGE or inter / (la + ra - inter) >= _DEDUP_HIGH_OVERLAP_IOU)
 
 
 def _dedup_annotations(records: list[AnnotationRecord]) -> list[AnnotationRecord]:
-    """Remove exact and near-identical duplicate annotations."""
-    from collections import defaultdict
+    """Remove exact-rect and high-overlap duplicate annotations deterministically."""
+    def _wkey(entry: tuple[int, AnnotationRecord]) -> tuple[int, int, int]:
+        cat = entry[1].category
+        rank = _DEDUP_CATEGORY_PRIORITY.index(cat) if cat in _DEDUP_CATEGORY_PRIORITY else len(_DEDUP_CATEGORY_PRIORITY)
+        return (-len(entry[1].content), rank, entry[0])
 
-    def _rect_key(record: AnnotationRecord) -> tuple[int, float, float, float, float]:
-        return (
-            record.page,
-            round(record.rect[0], 2),
-            round(record.rect[1], 2),
-            round(record.rect[2], 2),
-            round(record.rect[3], 2),
-        )
-
-    def _category_rank(category: str) -> int:
-        try:
-            return _DEDUP_CATEGORY_PRIORITY.index(category)
-        except ValueError:
-            return len(_DEDUP_CATEGORY_PRIORITY)
-
-    def _winner_key(record_index: int, record: AnnotationRecord) -> tuple[int, int, int]:
-        return (-len(record.content), _category_rank(record.category), record_index)
-
-    exact_groups: dict[
-        tuple[int, float, float, float, float],
-        list[tuple[int, AnnotationRecord]],
-    ] = defaultdict(list)
-    for record_index, record in enumerate(records):
-        exact_groups[_rect_key(record)].append((record_index, record))
-
-    winning_ids: set[str] = set()
-    for key, group in exact_groups.items():
-        if len(group) == 1:
-            winning_ids.add(group[0][1].id)
-            continue
-
-        _, winner = min(group, key=lambda entry: _winner_key(*entry))
-        winning_ids.add(winner.id)
-        _warn_duplicate_group(
-            page=key[0],
-            detail=f"rect=({key[1]}, {key[2]}, {key[3]}, {key[4]})",
-            group_size=len(group),
-            winner=winner,
-        )
-
-    exact_deduped = _filter_winning_records(records, winning_ids)
-
-    overlap_groups: dict[
-        tuple[int | str, ...],
-        list[tuple[int, AnnotationRecord]],
-    ] = defaultdict(list)
-    for record_index, record in enumerate(exact_deduped):
-        overlap_groups[_overlap_signature(record)].append((record_index, record))
-
-    winning_ids = set()
-    for group in overlap_groups.values():
-        if len(group) == 1:
-            winning_ids.add(group[0][1].id)
-            continue
-
-        visited: set[int] = set()
-        for start_index in range(len(group)):
-            if start_index in visited:
-                continue
-
-            stack = [start_index]
-            cluster_indices: set[int] = {start_index}
-            visited.add(start_index)
-
-            unvisited = [i for i in range(len(group)) if i not in visited]
-            while stack:
-                current_index = stack.pop()
-                current_record = group[current_index][1]
-                still_unvisited = []
-                for other_index in unvisited:
-                    if _rects_highly_overlap(current_record.rect, group[other_index][1].rect):
-                        visited.add(other_index)
-                        cluster_indices.add(other_index)
-                        stack.append(other_index)
-                    else:
-                        still_unvisited.append(other_index)
-                unvisited = still_unvisited
-
-            cluster = [group[index] for index in sorted(cluster_indices)]
-            if len(cluster) == 1:
-                winning_ids.add(cluster[0][1].id)
-                continue
-
-            _, winner = min(cluster, key=lambda entry: _winner_key(*entry))
-            winning_ids.add(winner.id)
-            _warn_duplicate_group(
-                page=winner.page,
-                detail="reason='high_overlap'",
-                group_size=len(cluster),
-                winner=winner,
+    def _keep_winner(cluster: list[tuple[int, AnnotationRecord]], detail: str, winners: set[str]) -> None:
+        _, winner = min(cluster, key=_wkey)
+        winners.add(winner.id)
+        if len(cluster) > 1:
+            warnings.warn(
+                f"Duplicate annotations at page={winner.page}; {detail}; group_size={len(cluster)}; "
+                f"keeping category={winner.category!r} with content={winner.content!r}.",
+                UserWarning, stacklevel=3,
             )
 
-    return _filter_winning_records(exact_deduped, winning_ids)
+    exact_groups: dict[tuple, list[tuple[int, AnnotationRecord]]] = defaultdict(list)
+    for idx, rec in enumerate(records):
+        exact_groups[(rec.page, *(round(rec.rect[i], 2) for i in range(4)))].append((idx, rec))
+    winners: set[str] = set()
+    for key, group in exact_groups.items():
+        _keep_winner(group, f"rect=({key[1]}, {key[2]}, {key[3]}, {key[4]})", winners)
+    exact_deduped = [r for r in records if r.id in winners]
 
-
-def _parse_device_rgb(raw: str) -> list[float] | None:
-    """Extract a PDF DeviceRGB color (``r g b rg``) from a content string."""
-    color_match = _DEVICE_RGB_PATTERN.search(raw)
-    if color_match:
-        return [float(color_match.group(i)) for i in range(1, 4)]
-    return None
-
-
-_AP_STROKE_RGB_PATTERN = re.compile(
-    r"([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+RG\b"
-)
+    overlap_groups: dict[tuple, list[tuple[int, AnnotationRecord]]] = defaultdict(list)
+    for idx, rec in enumerate(exact_deduped):
+        overlap_groups[(rec.page, rec.content, rec.category, rec.domain, rec.anchor_text, rec.form_name, rec.visit)].append((idx, rec))
+    winners = set()
+    for group in overlap_groups.values():
+        visited: set[int] = set()
+        for start in range(len(group)):
+            if start in visited:
+                continue
+            stack, comp, remaining = [start], {start}, [i for i in range(len(group)) if i not in visited and i != start]
+            visited.add(start)
+            while stack:
+                cur = group[stack.pop()][1].rect
+                still: list[int] = []
+                for other in remaining:
+                    if _rects_highly_overlap(cur, group[other][1].rect):
+                        visited.add(other)
+                        comp.add(other)
+                        stack.append(other)
+                    else:
+                        still.append(other)
+                remaining = still
+            _keep_winner([group[i] for i in sorted(comp)], "reason='high_overlap'", winners)
+    return [r for r in exact_deduped if r.id in winners]
 
 
 def _parse_ap_border_color(doc: fitz.Document, annot: fitz.Annot) -> list[float] | None:
-    """Extract border stroke color from the AP stream (R G B RG operator).
-
-    PDF graphics operators execute in order; the LAST ``RG`` before paint is the
-    active stroke color, so we take the last match rather than the first.
-    """
     try:
         ap_ref = doc.xref_get_key(annot.xref, "AP/N")
-        if not ap_ref or ap_ref[1] == "null":
-            return None
-        n_num = int(ap_ref[1].split()[0])
-        stream = doc.xref_stream(n_num)
-        if not stream:
-            return None
-        text = stream.decode("latin-1", errors="replace")
-        matches = _AP_STROKE_RGB_PATTERN.findall(text)
-        if matches:
-            r, g, b = matches[-1]
-            values = [float(r), float(g), float(b)]
-            if all(0.0 <= v <= 1.0 for v in values):
-                return values
+        stream = doc.xref_stream(int(ap_ref[1].split()[0])) if ap_ref and ap_ref[1] != "null" else None
+        matches = _AP_STROKE_RGB_PATTERN.findall(stream.decode("latin-1", errors="replace")) if stream else []
+        if matches and all(0.0 <= (v := float(x)) <= 1.0 for x in matches[-1]):
+            return [float(x) for x in matches[-1]]
     except Exception:
         pass
-    return None
-
-
-def _parse_css_color_value(raw_value: str) -> list[float] | None:
-    """Parse a CSS color value into normalized RGB floats."""
-    value = raw_value.strip()
-
-    if value.startswith("#"):
-        hex_value = value[1:]
-        if len(hex_value) == 3:
-            hex_value = "".join(ch * 2 for ch in hex_value)
-        return [int(hex_value[index:index + 2], 16) / 255.0 for index in (0, 2, 4)]
-
-    rgb_match = _RC_RGB_COLOR_PATTERN.fullmatch(value)
-    if rgb_match:
-        return [
-            max(0, min(int(rgb_match.group(i)), 255)) / 255.0
-            for i in range(1, 4)
-        ]
-
     return None
 
 
 def _parse_richtext_color(raw_rc: str) -> list[float] | None:
-    """Extract a CSS text color from a FreeText RC XHTML payload."""
-    text_color: list[float] | None = None
-    for match in _RC_COLOR_DECL_PATTERN.finditer(raw_rc):
-        parsed = _parse_css_color_value(match.group(1))
-        if parsed is not None:
-            text_color = parsed
-    return text_color
+    color: list[float] | None = None
+    for m in _RC_COLOR_RE.finditer(raw_rc):
+        val = m.group(1).strip()
+        if val.startswith("#"):
+            hx = "".join(c * 2 for c in val[1:]) if len(val) == 4 else val[1:]
+            color = [int(hx[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
+        elif rgb := _RC_RGB_RE.fullmatch(val):
+            color = [max(0, min(int(rgb.group(i)), 255)) / 255.0 for i in (1, 2, 3)]
+    return color
 
 
 def _parse_richtext_typography(raw_rc: str) -> tuple[str | None, float | None, bool, bool]:
-    """Return (font_family, font_size_pt, is_bold, is_italic) from RC XHTML CSS.
-
-    Reads cascading CSS from <body style="..."> and <span style="..."> elements
-    in document order. The LAST declaration wins (CSS cascade, matches existing
-    _parse_richtext_color contract).
-
-    Returns (None, None, False, False) when no recognisable typography exists.
-    """
-    font_family: str | None = None
-    font_size: float | None = None
-    is_bold: bool = False
-    is_italic: bool = False
-
-    for style_match in _RC_STYLE_ATTR_PATTERN.finditer(raw_rc):
-        style_text = style_match.group(1)
-
-        family_match = _RC_FONT_FAMILY_DECL_PATTERN.search(style_text)
-        if family_match:
-            raw_families = family_match.group(1)
-            first_family = raw_families.split(",")[0].strip().strip("'\"")
-            if first_family:
-                font_family = first_family
-
-        size_match = _RC_FONT_SIZE_DECL_PATTERN.search(style_text)
-        if size_match:
-            font_size = float(size_match.group(1))
-
-        weight_match = _RC_FONT_WEIGHT_DECL_PATTERN.search(style_text)
-        if weight_match:
-            weight_val = weight_match.group(1).lower()
-            if weight_val in ("bold", "bolder"):
-                is_bold = True
-            elif weight_val in ("normal", "lighter"):
+    family, size, is_bold, is_italic = None, None, False, False
+    for sm in _RC_STYLE_ATTR_RE.finditer(raw_rc):
+        st = sm.group(1)
+        if (m := _RC_FAMILY_RE.search(st)) and (fam := m.group(1).split(",")[0].strip().strip("'\"")):
+            family = fam
+        if m := _RC_SIZE_RE.search(st):
+            size = float(m.group(1))
+        if m := _RC_WEIGHT_RE.search(st):
+            wv = m.group(1).lower()
+            try:
+                is_bold = True if wv in ("bold", "bolder") else False if wv in ("normal", "lighter") else int(wv) >= 600
+            except ValueError:
                 is_bold = False
-            else:
-                try:
-                    is_bold = int(weight_val) >= 600
-                except ValueError:
-                    is_bold = False
-
-        fstyle_match = _RC_FONT_STYLE_DECL_PATTERN.search(style_text)
-        if fstyle_match:
-            fstyle_val = fstyle_match.group(1).lower()
-            is_italic = fstyle_val in ("italic", "oblique")
-
-    return font_family, font_size, is_bold, is_italic
+        if m := _RC_FSTYLE_RE.search(st):
+            is_italic = m.group(1).lower() in ("italic", "oblique")
+    return family, size, is_bold, is_italic
 
 
 def _parse_style(annot: fitz.Annot, profile: Profile) -> StyleInfo:
-    """Extract font and color styling from annotation DA string with profile defaults.
-
-    For FreeText annotations in PyMuPDF:
-    - The DA (default appearance) string lives in the xref as key "DA", not in
-      annot.info["da"] (which is always empty). We read it from the xref directly.
-        - Rich-text FreeText annotations can store the visible text color in the "RC"
-            XHTML payload while leaving DA at a stale fallback color. Prefer RC color
-            when present, then fall back to DA.
-    - The box background/fill color is stored in the PDF "C" key and exposed by
-      PyMuPDF as annot.colors["stroke"]. annot.colors["fill"] is always empty for
-      FreeText annotations and should not be used.
-    - Border color per SDTM guideline is always black; border width/dashes come
-      from annot.border.
-    """
     defaults = profile.style_defaults
+    font, font_size, text_color = defaults.font, defaults.font_size, list(defaults.text_color)
+    fill_color = list(defaults.fill_color) if defaults.fill_color else None
+    border_width, border_dashes, doc = 1.0, None, annot.parent.parent
 
-    font: str = defaults.font
-    font_size: float = defaults.font_size
-    text_color: list[float] = list(defaults.text_color)
-    fill_color: list[float] | None = list(defaults.fill_color) if defaults.fill_color else None
-    border_width: float = 1.0
-    border_dashes: list[int] | None = None
+    def _xget(key: str) -> str:
+        try:
+            v = doc.xref_get_key(annot.xref, key)[1]
+            return "" if not v or v == "null" else v
+        except Exception:
+            return ""
 
-    # Read DA string from xref (annot.info["da"] is always empty for FreeText)
-    da = ""
+    da, rc = _xget("DA"), _xget("RC")
+    if m := _DA_FONT_RE.search(da):
+        font, font_size = m.group(1), float(m.group(2))
+    if (rc_c := _parse_richtext_color(rc)) is not None:
+        text_color = rc_c
+    elif da_c := _DEVICE_RGB_RE.search(da):
+        text_color = [float(da_c.group(i)) for i in (1, 2, 3)]
+    fam, sz, bld, itl = _parse_richtext_typography(rc)
+    if fam is not None:
+        sfx = ("Bold" if bld else "") + ("Italic" if itl else "")
+        font = f"{fam},{sfx}" if sfx else fam
+    if sz is not None:
+        font_size = sz
     try:
-        _, da = annot.parent.parent.xref_get_key(annot.xref, "DA")
+        if stroke := (annot.colors or {}).get("stroke"):
+            fill_color = [float(c) for c in stroke]
     except Exception:
         pass
-    if not da or da == "null":
-        da = ""
-
-    rc = ""
     try:
-        _, rc = annot.parent.parent.xref_get_key(annot.xref, "RC")
+        if border := annot.border:
+            border_width, border_dashes = float(border.get("width") or 1.0), border.get("dashes") or None
     except Exception:
         pass
-    if not rc or rc == "null":
-        rc = ""
-
-    # Parse font name and size: "/FontName Size Tf"
-    font_match = re.search(r"/(\S+)\s+(\d+(?:\.\d+)?)\s+Tf", da)
-    if font_match:
-        font = font_match.group(1)
-        font_size = float(font_match.group(2))
-
-    rc_text_color = _parse_richtext_color(rc)
-    if rc_text_color is not None:
-        text_color = rc_text_color
-    else:
-        da_text_color = _parse_device_rgb(da)
-        if da_text_color is not None:
-            text_color = da_text_color
-
-    rc_family, rc_size, rc_bold, rc_italic = _parse_richtext_typography(rc)
-    if rc_family is not None:
-        suffix_parts = []
-        if rc_bold:
-            suffix_parts.append("Bold")
-        if rc_italic:
-            suffix_parts.append("Italic")
-        font = f"{rc_family},{''.join(suffix_parts)}" if suffix_parts else rc_family
-    if rc_size is not None:
-        font_size = rc_size
-
-    # Fill/background color: for FreeText, PyMuPDF exposes this under
-    # annot.colors["stroke"] (PDF "C" key). annot.colors["fill"] is always empty.
-    try:
-        colors = annot.colors
-        if colors:
-            stroke = colors.get("stroke")
-            if stroke:
-                fill_color = list(float(c) for c in stroke)
-    except Exception:
-        pass
-
-    # Border width and dash pattern
-    try:
-        border = annot.border
-        if border:
-            border_width = float(border.get("width") or 1.0)
-            border_dashes = border.get("dashes") or None
-    except Exception:
-        pass
-
-    # Extract real border color from AP stream; fall back to black only if absent
-    doc = annot.parent.parent
-    ap_border_color = _parse_ap_border_color(doc, annot)
-    border_color = ap_border_color if ap_border_color is not None else [0.0, 0.0, 0.0]
-
     return StyleInfo(
-        font=font,
-        font_size=font_size,
-        text_color=text_color,
-        border_color=border_color,
-        fill_color=fill_color,
-        border_width=border_width,
-        border_dashes=border_dashes,
+        font=font, font_size=font_size, text_color=text_color,
+        border_color=_parse_ap_border_color(doc, annot) or [0.0, 0.0, 0.0],
+        fill_color=fill_color, border_width=border_width, border_dashes=border_dashes,
     )
-
-
-def _get_text_blocks(page: fitz.Page) -> list[TextBlock]:
-    """Delegate to pdf_utils.get_text_blocks (kept for backwards compatibility).
-
-    Call on a clean page produced by _make_clean_page() so that
-    annotation-rendered text has already been removed at the PDF level.
-    """
-    return get_text_blocks(page)
 
 
 def _extract_anchor_text(
-    annot_rect: fitz.Rect,
-    profile: Profile,
-    text_blocks: list[TextBlock],
+    annot_rect: fitz.Rect, profile: Profile, text_blocks: list[TextBlock],
     exclude_patterns: list[re.Pattern[str]] | None = None,
 ) -> tuple[str, list[float] | None]:
-    """Find the anchor text for an annotation using the left-column + vertical-distance algorithm.
-
-    Delegates to pdf_utils.find_nearest_label.  Converts fitz.Rect to list[float]
-    so the shared utility remains free of fitz dependencies.
-
-    Args:
-        annot_rect: PyMuPDF annotation rectangle.
-        profile: Active profile providing anchor_text_config settings.
-        text_blocks: Annotation-free text blocks for the current page.
-        exclude_patterns: Pre-compiled patterns from RuleEngine.anchor_exclude_patterns.
-            When None, patterns are compiled from profile on each call (legacy path).
-
-    Returns:
-        (anchor_text, anchor_rect) — the label string and its [x0,y0,x1,y1] bounding box,
-        or ("", None) when no anchor is found.
-    """
-    config = profile.anchor_text_config
-    if exclude_patterns is None:
-        exclude_patterns = [
-            re.compile(p, re.IGNORECASE) for p in profile.form_name_rules.exclude_patterns
-        ]
-    marker_rect = [annot_rect.x0, annot_rect.y0, annot_rect.x1, annot_rect.y1]
-    all_excludes = list(exclude_patterns or []) + [_ANCHOR_CHECKBOX_RE]
+    excl = exclude_patterns if exclude_patterns is not None else [re.compile(p, re.IGNORECASE) for p in profile.form_name_rules.exclude_patterns]
     return find_nearest_label(
-        marker_rect,
-        text_blocks,
-        config.left_column_tolerance_px,
-        exclude_patterns=all_excludes,
+        [annot_rect.x0, annot_rect.y0, annot_rect.x1, annot_rect.y1],
+        text_blocks, profile.anchor_text_config.left_column_tolerance_px,
+        exclude_patterns=list(excl) + [_ANCHOR_CHECKBOX_RE],
     )
-
-
-# ---------------------------------------------------------------------------
-# Arrow/line connector extraction (Arrow/Line Connector Migration feature)
-# ---------------------------------------------------------------------------
-# Separate from _process_page/_process_annotation (untouched). Line
-# annotations are the only connector geometry the profile currently governs
-# (Square/rectangle connectors are explicitly excluded per plan decision).
-
-_LINE_ANNOT_TYPE_CODE = 3  # fitz.Annot.type[0] for Line subtype
 
 
 def _line_vertices(annot: fitz.Annot) -> list[tuple[float, float]]:
-    """Return the annotation's vertices as a list of (x, y) float tuples.
-
-    PyMuPDF may return fitz.Point objects or plain (x, y) tuples depending on
-    version; normalise to plain tuples so downstream geometry code (which is
-    fitz-free) never sees a fitz type.
-    """
-    raw = annot.vertices or []
-    result: list[tuple[float, float]] = []
-    for v in raw:
-        if hasattr(v, "x"):
-            result.append((float(v.x), float(v.y)))
-        else:
-            result.append((float(v[0]), float(v[1])))
-    return result
-
-
-_HEAD_ROW_TOLERANCE_PT = 4.0   # vertical slack for "the block is on the point's row"
-_HEAD_OFF_ROW_REACH_PT = 12.0  # box-edge reach when no text shares the point's row
+    return [(float(v.x), float(v.y)) if hasattr(v, "x") else (float(v[0]), float(v[1])) for v in (annot.vertices or [])]
 
 
 def _rect_edge_dist(point: tuple[float, float], rect) -> float:
-    """Distance from *point* to the nearest edge of *rect* (0 when inside)."""
-    dx = max(rect[0] - point[0], 0.0, point[0] - rect[2])
-    dy = max(rect[1] - point[1], 0.0, point[1] - rect[3])
-    return (dx * dx + dy * dy) ** 0.5
-
-
-def _vertical_gap(y: float, rect) -> float:
-    return max(rect[1] - y, 0.0, y - rect[3])
+    return (max(rect[0] - point[0], 0.0, point[0] - rect[2]) ** 2 + max(rect[1] - point[1], 0.0, point[1] - rect[3]) ** 2) ** 0.5
 
 
 def _nearest_text_block_to_point(
-    point: tuple[float, float],
-    blocks: list[TextBlock],
-    radius: float,
+    point: tuple[float, float], blocks: list[TextBlock], radius: float
 ) -> tuple[str, tuple[float, float, float, float] | None]:
-    """Return (text, rect) of the text block the arrowhead at *point* refers to.
-
-    Stacked options have unequal label widths and annotators drop arrowheads
-    in the blank space right of them, so center distance snaps short labels to
-    the longer neighbour on the next row. Instead: prefer blocks whose
-    vertical band contains the point's y (+/- _HEAD_ROW_TOLERANCE_PT) and take
-    the smallest vertical gap then point-to-box-edge distance within *radius*;
-    with no usable text on the row, only a block within _HEAD_OFF_ROW_REACH_PT
-    of its edge counts —
-    otherwise no head (the arrow resolves unresolved and is flagged in QC).
-
-    Operates on TextBlock dicts (pdf_utils.get_text_blocks on a clean page,
-    plan D3), not raw page.get_text("blocks") tuples, which can anchor a head
-    to FreeText annotation content instead of printed CRF text.
-    """
-    tol = _HEAD_ROW_TOLERANCE_PT
+    usable = [b for b in blocks if b["text"].strip()]
     same_row = [
-        b for b in blocks
-        if b["rect"][1] - tol <= point[1] <= b["rect"][3] + tol
+        b for b in usable
+        if b["rect"][1] - _HEAD_ROW_TOLERANCE_PT <= point[1] <= b["rect"][3] + _HEAD_ROW_TOLERANCE_PT
         and _rect_edge_dist(point, b["rect"]) <= radius
     ]
-    # Rows: vertical gap first (a point just below a label's band must still
-    # belong to that label, not the wider neighbour whose tolerance band it
-    # also falls in), then box-edge distance.
-    best = min(
-        same_row,
-        key=lambda b: (_vertical_gap(point[1], b["rect"]), _rect_edge_dist(point, b["rect"])),
-        default=None,
-    )
+    best = min(same_row, key=lambda b: (max(b["rect"][1] - point[1], 0.0, point[1] - b["rect"][3]), _rect_edge_dist(point, b["rect"])), default=None)
     if best is None:
-        # Nothing usable on the row: only a block hugging the point counts.
-        best = min(blocks, key=lambda b: _rect_edge_dist(point, b["rect"]), default=None)
+        best = min(usable, key=lambda b: _rect_edge_dist(point, b["rect"]), default=None)
         if best is None or _rect_edge_dist(point, best["rect"]) > _HEAD_OFF_ROW_REACH_PT:
             return "", None
-    rect = best["rect"]
-    return best["text"].strip(), (float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3]))
+    r = best["rect"]
+    return best["text"].strip(), (float(r[0]), float(r[1]), float(r[2]), float(r[3]))
 
 
 def _stroke_to_rgb(stroke) -> tuple[float, float, float]:
-    """Normalize a PDF /C stroke array (1=gray, 3=RGB, 4=CMYK) to RGB; black if absent."""
     c = [float(v) for v in (stroke or ())]
     if len(c) == 1:
         return (c[0], c[0], c[0])
@@ -737,198 +294,84 @@ def _stroke_to_rgb(stroke) -> tuple[float, float, float]:
     return (0.0, 0.0, 0.0)
 
 
-def _dedup_arrows(
-    candidates: list[dict],
-    vertex_tolerance_pt: float,
-    qc_issues: list[str],
-) -> list[dict]:
-    """Drop near-identical overlay-duplicate Line annotations (plan D7).
-
-    candidates: list of dicts with keys "page", "vertices", "color" plus any
-    extra keys the caller wants carried through (e.g. "annot", "line_ends").
-    Keeps the first occurrence in document order; later duplicates are
-    dropped and logged to qc_issues.
-    """
+def _dedup_arrows(candidates: list[dict], vertex_tolerance_pt: float, qc_issues: list[str]) -> list[dict]:
     kept: list[dict] = []
-    for candidate in candidates:
-        is_dup = False
-        for existing in kept:
-            if is_duplicate_arrow(candidate, existing, vertex_tolerance_pt=vertex_tolerance_pt):
-                is_dup = True
-                break
-        if is_dup:
-            qc_issues.append(
-                f"Page {candidate['page']}: duplicate overlay Line annotation at "
-                f"vertices={candidate['vertices']} — dropped."
-            )
-            continue
-        kept.append(candidate)
+    for cand in candidates:
+        if any(is_duplicate_arrow(cand, ex, vertex_tolerance_pt=vertex_tolerance_pt) for ex in kept):
+            qc_issues.append(f"Page {cand['page']}: duplicate overlay Line annotation at vertices={cand['vertices']} — dropped.")
+        else:
+            kept.append(cand)
     return kept
 
 
 def extract_arrows(
-    pdf_path: Path,
-    annotations: list[AnnotationRecord],
-    profile: Profile,
+    pdf_path: Path, annotations: list[AnnotationRecord], profile: Profile
 ) -> tuple[list[ArrowRecord], list[str]]:
-    """Extract Line arrow/connector annotations from the source aCRF PDF.
-
-    Called after extract_annotations() so that tail snap can reference
-    already-extracted AnnotationRecord rects.
-
-    Args:
-        pdf_path: Path to the source aCRF PDF.
-        annotations: Already-extracted annotation records (from extract_annotations).
-        profile: Active profile (reads profile.arrows for thresholds).
-
-    Returns:
-        (records, qc_issues). records is [] immediately when
-        profile.arrows.enabled is False (no PDF is opened in that case).
-    """
+    """Extract Line arrow/connector annotations from the source aCRF PDF."""
     if not profile.arrows.enabled:
         return [], []
-
-    arrow_cfg = profile.arrows
-    qc_issues: list[str] = []
-    records: list[ArrowRecord] = []
-
-    annots_by_page: dict[int, list[AnnotationRecord]] = {}
+    cfg, qc_issues, records = profile.arrows, [], []
+    annots_by_page: dict[int, list[tuple[str, tuple[float, float, float, float]]]] = defaultdict(list)
     for a in annotations:
-        annots_by_page.setdefault(a.page, []).append(a)
+        annots_by_page[a.page].append((a.id, tuple(a.rect)))
 
     doc = fitz.open(str(pdf_path))
     try:
         for page_index in range(doc.page_count):
-            page = doc[page_index]
-            page_num = page_index + 1  # 1-indexed, matches AnnotationRecord.page
-
-            # Clean-page text blocks for head-text snap (plan D3): must never
-            # see FreeText annotation content, only printed CRF text.
-            temp_doc, clean_page = make_clean_page(page)
-            try:
-                clean_blocks = get_text_blocks(clean_page)
-            finally:
-                temp_doc.close()
-
-            page_annots = [
-                (a.id, tuple(a.rect)) for a in annots_by_page.get(page_num, [])
-            ]
-
-            raw_candidates: list[dict] = []
-            for annot in page.annots():
+            page, page_num = doc[page_index], page_index + 1
+            raw: list[dict] = []
+            for annot in page.annots() or ():
                 if annot.type[0] != _LINE_ANNOT_TYPE_CODE:
                     continue
-
-                vertices = _line_vertices(annot)
-                if len(vertices) != 2:
-                    qc_issues.append(
-                        f"Page {page_num}: Line annotation has {len(vertices)} vertices "
-                        "(expected 2) — skipped."
-                    )
+                verts = _line_vertices(annot)
+                if len(verts) != 2:
+                    qc_issues.append(f"Page {page_num}: Line annotation has {len(verts)} vertices (expected 2) — skipped.")
                     continue
-
-                raw_line_ends = annot.line_ends
-                line_ends = (
-                    (int(raw_line_ends[0]), int(raw_line_ends[1]))
-                    if raw_line_ends
-                    else (0, 0)
-                )
-
-                colors = annot.colors or {}
-                stroke_color = _stroke_to_rgb(colors.get("stroke"))
-
-                raw_candidates.append({
-                    "page": page_num,
-                    "vertices": (vertices[0], vertices[1]),
-                    "color": stroke_color,
-                    "annot": annot,
-                    "line_ends": line_ends,
+                rle = annot.line_ends
+                raw.append({
+                    "page": page_num, "vertices": (verts[0], verts[1]), "annot": annot,
+                    "color": _stroke_to_rgb((annot.colors or {}).get("stroke")),
+                    "line_ends": (int(rle[0]), int(rle[1])) if rle else (0, 0),
                 })
-
-            deduped = _dedup_arrows(
-                raw_candidates, arrow_cfg.dedup_vertex_tolerance_pt, qc_issues
-            )
-
-            for candidate in deduped:
-                annot = candidate["annot"]
-                vertices = candidate["vertices"]
-                line_ends = candidate["line_ends"]
-
-                v0_nearest = nearest_annotation_to_point(
-                    vertices[0], page_annots, arrow_cfg.tail_snap_radius_pt
-                )
-                v1_nearest = nearest_annotation_to_point(
-                    vertices[1], page_annots, arrow_cfg.tail_snap_radius_pt
-                )
-
-                classified = classify_endpoints(
-                    line_ends,
-                    v0_nearest,
-                    v1_nearest,
-                    arrow_cfg.tail_snap_radius_pt,
-                    arrow_cfg.tail_tie_epsilon_pt,
-                )
-                if classified.skip_reason is not None:
-                    qc_issues.append(
-                        f"Page {page_num}: arrow at vertices={vertices} skipped "
-                        f"({classified.skip_reason})."
-                    )
+            if not raw:
+                continue
+            page_annots, items = annots_by_page.get(page_num, []), []
+            for cand in _dedup_arrows(raw, cfg.dedup_vertex_tolerance_pt, qc_issues):
+                verts = cand["vertices"]
+                v0 = nearest_annotation_to_point(verts[0], page_annots, cfg.tail_snap_radius_pt)
+                v1 = nearest_annotation_to_point(verts[1], page_annots, cfg.tail_snap_radius_pt)
+                cls = classify_endpoints(cand["line_ends"], v0, v1, cfg.tail_snap_radius_pt, cfg.tail_tie_epsilon_pt)
+                if cls.skip_reason is not None:
+                    qc_issues.append(f"Page {page_num}: arrow at vertices={verts} skipped ({cls.skip_reason}).")
                     continue
-
-                tail_vertex = vertices[classified.tail_index]
-                head_vertex = vertices[classified.head_index]
-
-                if classified.tail_index == 0:
-                    tail_annotation_id = v0_nearest[0] if v0_nearest else None
-                else:
-                    tail_annotation_id = v1_nearest[0] if v1_nearest else None
-
-                head_text, head_source_rect = _nearest_text_block_to_point(
-                    head_vertex, clean_blocks, arrow_cfg.head_text_search_radius_pt
-                )
+                tid = v0 if cls.tail_index == 0 else v1
+                items.append((cand, cls, verts[cls.tail_index], verts[cls.head_index], tid[0] if tid else None))
+            if not items:
+                continue
+            clean_blocks = get_clean_text_blocks(page)
+            for cand, cls, tail_v, head_v, tail_id in items:
+                annot = cand["annot"]
+                head_text, head_rect = _nearest_text_block_to_point(head_v, clean_blocks, cfg.head_text_search_radius_pt)
                 if not head_text:
                     qc_issues.append(
-                        f"Page {page_num}: arrow head at {head_vertex} has no text "
-                        f"on its row within {arrow_cfg.head_text_search_radius_pt}pt "
-                        f"or hugging it within {_HEAD_OFF_ROW_REACH_PT}pt — kept "
-                        "unresolved (head_text='')."
+                        f"Page {page_num}: arrow head at {head_v} has no text on its row within "
+                        f"{cfg.head_text_search_radius_pt}pt or hugging it within {_HEAD_OFF_ROW_REACH_PT}pt — kept unresolved (head_text='')."
                     )
-
                 border = annot.border or {}
-                _w = border.get("width")
-                width = float(_w) if _w is not None and float(_w) > 0 else 1.0
-                dashes = [float(d) for d in (border.get("dashes") or ())]
-                raw_opacity = annot.opacity
-                opacity = (
-                    1.0 if (raw_opacity is None or raw_opacity < 0)
-                    else max(0.0, min(1.0, float(raw_opacity)))
-                )
-
-                vertices_str = ",".join(f"{x:.4f}:{y:.4f}" for x, y in vertices)
-                arrow_id = hashlib.sha1(
-                    f"{page_num}:{vertices_str}:{annot.xref}".encode()
-                ).hexdigest()[:16]
-
-                records.append(
-                    ArrowRecord(
-                        arrow_id=arrow_id,
-                        source_page=page_num,
-                        tail_vertex=tail_vertex,
-                        head_vertex=head_vertex,
-                        head_source_rect=head_source_rect,
-                        tail_annotation_id=tail_annotation_id,
-                        head_text=head_text,
-                        style=ArrowStyle(
-                            stroke_color=candidate["color"],
-                            width=width,
-                            dashes=dashes,
-                            tail_line_end=classified.tail_line_end,
-                            head_line_end=classified.head_line_end,
-                            opacity=opacity,
-                        ),
-                    )
-                )
+                bw, raw_op = border.get("width"), annot.opacity
+                v_str = ",".join(f"{x:.4f}:{y:.4f}" for x, y in cand["vertices"])
+                records.append(ArrowRecord(
+                    arrow_id=hashlib.sha1(f"{page_num}:{v_str}:{annot.xref}".encode()).hexdigest()[:16],
+                    source_page=page_num, tail_vertex=tail_v, head_vertex=head_v,
+                    head_source_rect=head_rect, tail_annotation_id=tail_id, head_text=head_text,
+                    style=ArrowStyle(
+                        stroke_color=cand["color"],
+                        width=float(bw) if bw is not None and float(bw) > 0 else 1.0,
+                        dashes=[float(d) for d in (border.get("dashes") or ())],
+                        tail_line_end=cls.tail_line_end, head_line_end=cls.head_line_end,
+                        opacity=1.0 if (raw_op is None or raw_op < 0) else max(0.0, min(1.0, float(raw_op))),
+                    ),
+                ))
     finally:
         doc.close()
-
     return records, qc_issues

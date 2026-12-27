@@ -71,3 +71,7 @@ nul
 
 # unknowns report
 unknowns/
+
+# Local notes & taste references
+docs/wayfinder/
+taste/

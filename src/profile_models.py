@@ -1,29 +1,41 @@
 """Pydantic v2 models for CRF-Migrate profile schema."""
 import re
-from typing import Any
-from pydantic import BaseModel, Field, model_validator, field_validator
+from typing import Annotated
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+_VALID_FORM_NAME_STRATEGIES = {"largest_bold_text", "top_left_block"}
+
+
+# Ranges match the profile editor widgets, which raise on values outside them.
+_Unit = Annotated[float, Field(ge=0.0, le=1.0)]
+_FontSize = Annotated[float, Field(ge=4.0, le=72.0)]
+
+
+def _check_regex(pattern: str) -> str:
+    try:
+        re.compile(pattern)
+    except re.error as exc:
+        raise ValueError(f"Invalid regex pattern '{pattern}': {exc}") from exc
+    return pattern
 
 
 class RuleCondition(BaseModel):
+    model_config = {"extra": "forbid"}
     contains: str | None = None
     starts_with: str | None = None
     regex: str | None = None
-    domain_in: str | None = None   # "domain_codes" — references profile's domain_codes list
+    domain_in: str | None = None
     multi_line: bool | None = None
     max_length: int | None = None
     min_length: int | None = None
     subject_is: str | None = None
     fallback: bool | None = None
 
-    model_config = {"extra": "forbid"}  # TR.03: reject unknown condition types
-
     @model_validator(mode="after")
     def validate_regex_syntax(self) -> "RuleCondition":
         if self.regex is not None:
-            try:
-                re.compile(self.regex)
-            except re.error as e:
-                raise ValueError(f"Invalid regex pattern '{self.regex}': {e}") from e
+            _check_regex(self.regex)
         return self
 
 
@@ -32,23 +44,25 @@ class ClassificationRule(BaseModel):
     category: str
 
 
-_VALID_FORM_NAME_STRATEGIES = {"largest_bold_text", "top_left_block"}
-
-
 class FormNameConfig(BaseModel):
     strategy: str = "largest_bold_text"
-    min_font_size: float = 12.0
+    min_font_size: float = Field(default=12.0, ge=1.0, allow_inf_nan=False)
     exclude_patterns: list[str] = []
-    top_region_fraction: float | None = None
+    top_region_fraction: float | None = Field(default=None, ge=0.05, le=1.0)
     label_prefix: str | None = None
+
+    @field_validator("exclude_patterns")
+    @classmethod
+    def validate_exclude_patterns(cls, v: list[str]) -> list[str]:
+        # A blank pattern matches every block, so it is dropped rather than saved.
+        return [_check_regex(p) for p in v if p.strip()]
 
     @field_validator("strategy")
     @classmethod
     def validate_strategy(cls, v: str) -> str:
         if v not in _VALID_FORM_NAME_STRATEGIES:
             raise ValueError(
-                f"Unknown form_name strategy '{v}'. "
-                f"Valid values: {sorted(_VALID_FORM_NAME_STRATEGIES)}"
+                f"Unknown form_name strategy '{v}'. Valid values: {sorted(_VALID_FORM_NAME_STRATEGIES)}"
             )
         return v
 
@@ -60,11 +74,7 @@ class VisitRule(BaseModel):
     @field_validator("regex")
     @classmethod
     def validate_regex(cls, v: str) -> str:
-        try:
-            re.compile(v)
-        except re.error as e:
-            raise ValueError(f"Invalid regex '{v}': {e}") from e
-        return v
+        return _check_regex(v)
 
 
 class AnchorTextConfig(BaseModel):
@@ -80,19 +90,19 @@ class AnnotationFilter(BaseModel):
 
 
 class MatchingConfig(BaseModel):
-    exact_threshold: float = 1.0
-    fuzzy_same_form_threshold: float = 0.80
-    fuzzy_cross_form_threshold: float = 0.90
-    position_fallback_confidence: float = 0.50
+    exact_threshold: _Unit = 1.0
+    fuzzy_same_form_threshold: _Unit = 0.80
+    fuzzy_cross_form_threshold: _Unit = 0.90
+    position_fallback_confidence: _Unit = 0.50
     visit_boost: float = 5.0
 
 
 class StyleDefaults(BaseModel):
     font: str = "Arial"
-    font_size: float = 10.0
-    domain_label_font_size: float = 14.0
-    text_color: list[float] = [0.0, 0.0, 0.0]
-    border_color: list[float] = [0.0, 0.0, 0.0]
+    font_size: _FontSize = 10.0
+    domain_label_font_size: _FontSize = 14.0
+    text_color: list[_Unit] = [0.0, 0.0, 0.0]
+    border_color: list[_Unit] = [0.0, 0.0, 0.0]
     fill_color: list[float] | None = None
     use_source_style: bool = False
 
