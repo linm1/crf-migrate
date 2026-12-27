@@ -86,6 +86,14 @@ def test_sibling_annotations_stay_on_their_own_page():
     assert {m.annotation_id: m.field_id for m in matches if m.annotation_id != "a1"} == {"a3": "f3", "b3": "f3"}
 
 
+# main took the topmost field for siblings and the nearest one for a single annotation
+def test_sibling_annotations_take_the_field_nearest_their_anchor():
+    anchor = [50.0, 400.0, 150.0, 420.0]
+    annots = [_annot(i, anchor_rect=anchor) for i in ("a1", "a2")]
+    fields = [_field("top", rect=[50.0, 100.0, 150.0, 120.0]), _field("near", rect=anchor)]
+    assert [m.field_id for m in match_annotations(annots, fields, _profile(), {}, {})] == ["near", "near"]
+
+
 # M4
 def test_title_bookmarked_twice_on_a_page_is_one_visit(tmp_path):
     doc = fitz.open()
