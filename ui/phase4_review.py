@@ -1,7 +1,6 @@
 """Phase 4: Output generation UI."""
+from functools import lru_cache
 import json
-import threading
-import time
 from pathlib import Path
 
 import fitz
@@ -10,29 +9,20 @@ import streamlit as st
 from src.matcher import resolve_arrows
 from src.models import MatchRecord
 from src.writer import write_annotations
-from ui.components import render_page_navigator_windowed
-from ui.loader import clear_loader, loader_html
+from ui.components import get_pdf_page_count, render_page_navigator_windowed, run_with_loader
 
 
 def render_phase4() -> None:
-    """Render Phase 4: Output page."""
-    phases = st.session_state.get("phases_complete", {})
-    if not phases.get(3):
+    if not st.session_state.get("phases_complete", {}).get(3):
         st.header("Phase 4: Generate Output aCRF")
         st.warning("Phase 3 must be complete before generating output.")
         return
-
     matches = st.session_state.get("matches", [])
-    approved = [m for m in matches if m.status == "approved"]
-    if not approved:
+    if not any(m.status == "approved" for m in matches):
         st.header("Phase 4: Generate Output aCRF")
-        st.warning(
-            "No approved matches found. Go to Phase 3 to approve matches before generating output."
-        )
+        st.warning("No approved matches found. Go to Phase 3 to approve matches before generating output.")
         return
-
     _render_topbar(matches)
-
     output_pdf_path = st.session_state.get("output_pdf_path")
     if output_pdf_path and output_pdf_path.exists():
         _render_qc_summary(st.session_state.get("qc_report"))
@@ -40,22 +30,21 @@ def render_phase4() -> None:
 
 
 def _render_qc_summary(qc_report: dict | None) -> None:
-    """Counts from the QC report of the last Generate, plus the report itself as JSON."""
     if not qc_report:
         return
 
-    def _n(value) -> int:
-        return len(value) if isinstance(value, list) else int(value or 0)
+    def _n(val) -> int:
+        return len(val) if isinstance(val, list) else int(val or 0)
 
-    counts = [
+    counts = (
         ("Written", qc_report.get("written")),
         ("Skipped", qc_report.get("skipped")),
         ("Unmatched", qc_report.get("unmatched_annotation_ids")),
         ("Still re-pairing", qc_report.get("re_pairing_annotation_ids")),
         ("Placement adjusted", qc_report.get("placement_adjusted_ids")),
-    ]
-    for col, (label, value) in zip(st.columns(len(counts)), counts):
-        col.metric(label, _n(value))
+    )
+    for col, (label, val) in zip(st.columns(len(counts)), counts):
+        col.metric(label, _n(val))
     if qc_report.get("arrows_total"):
         st.caption(
             f"Arrows: {_n(qc_report.get('arrows_written'))} written · "
@@ -63,137 +52,74 @@ def _render_qc_summary(qc_report: dict | None) -> None:
             f"{_n(qc_report.get('arrow_review_recommended_ids'))} to review"
         )
     st.download_button(
-        "Download QC report (JSON)",
-        data=json.dumps(qc_report, indent=2),
-        file_name="qc_report.json",
-        mime="application/json",
-        key="p4_qc_download_btn",
+        "Download QC report (JSON)", data=json.dumps(qc_report, indent=2),
+        file_name="qc_report.json", mime="application/json", key="p4_qc_download_btn",
     )
 
 
-# ---------------------------------------------------------------------------
-# B. Topbar: Generate | Download PDF
-# ---------------------------------------------------------------------------
-
 def _render_topbar(matches: list[MatchRecord]) -> None:
-    """Header + toolbar: Generate | Download PDF."""
     session = st.session_state.get("session")
     profile = st.session_state.get("profile")
     annotations = st.session_state.get("annotations", [])
     fields = st.session_state.get("fields", [])
     arrows = st.session_state.get("arrows", [])
-    target_pdf_path = st.session_state.get("target_pdf_path")
-    output_pdf_path = st.session_state.get("output_pdf_path")
+    tgt_pdf = st.session_state.get("target_pdf_path")
+    out_pdf = st.session_state.get("output_pdf_path")
 
     with st.container(key="page_toolbar"):
-        title, tb_generate, tb_download = st.columns([5, 1, 1])
+        title, tb_gen, tb_dl = st.columns([5, 1, 1])
         title.header("Phase 4: Generate Output aCRF")
 
-    with tb_generate:
-        disabled = not session or target_pdf_path is None or not target_pdf_path.exists()
-        if st.button("Generate", key="p4_generate_btn", type="primary", use_container_width=True, disabled=disabled):
-            out_path = session.workspace / "output_acrf.pdf"
-            _loader_ph = st.empty()
-            _loader_ph.html(loader_html("Writing annotations to target PDF…"))
+    if tb_gen.button("Generate", key="p4_generate_btn", type="primary", use_container_width=True,
+                     disabled=not session or tgt_pdf is None or not tgt_pdf.exists()):
+        out_path = session.workspace / "output_acrf.pdf"
+        result: dict = {}
 
-            _result: dict = {}
+        def _work() -> None:
+            try:
+                active_arrows = arrows if profile.arrows.enabled else []
+                am = resolve_arrows(active_arrows, matches, fields, tgt_pdf, profile, annotations=annotations)
+                result["arrow_matches"] = am
+                result["qc_report"] = write_annotations(
+                    tgt_pdf, out_path, matches, annotations, profile, arrows=active_arrows, arrow_matches=am
+                )
+            except Exception as exc:
+                result["error"] = exc
 
-            def _work() -> None:
-                try:
-                    # Arrow resolution runs here, at Generate time, against the
-                    # final approved `matches` — not at Phase 3 — so a manual
-                    # re-pair or batch approve made just before clicking
-                    # Generate is always reflected (no staleness window).
-                    # Re-check profile.arrows.enabled here (not just at
-                    # extraction) so switching to a profile with arrows
-                    # disabled — without re-running Phase 1 — doesn't emit
-                    # connectors from a stale session-state arrows list.
-                    active_arrows = arrows if profile.arrows.enabled else []
-                    arrow_matches = resolve_arrows(
-                        active_arrows, matches, fields, target_pdf_path, profile,
-                        annotations=annotations,
-                    )
-                    _result["arrow_matches"] = arrow_matches
-                    _result["qc_report"] = write_annotations(
-                        target_pdf_path,
-                        out_path,
-                        matches,
-                        annotations,
-                        profile,
-                        arrows=active_arrows,
-                        arrow_matches=arrow_matches,
-                    )
-                except Exception as exc:
-                    _result["error"] = exc
+        run_with_loader("Writing annotations to target PDF…", _work)
+        if "error" in result:
+            st.error(f"Output generation failed: {result['error']}")
+        else:
+            session.save_qc_report(result["qc_report"])
+            session.save_arrow_matches(result["arrow_matches"])
+            st.session_state["output_pdf_path"] = out_path
+            st.session_state["qc_report"] = result["qc_report"]
+            st.session_state["arrow_matches"] = result["arrow_matches"]
+            st.session_state["phases_complete"][4] = True
+            session.log_action("phase4_write", result["qc_report"])
+            st.rerun()
 
-            _t = threading.Thread(target=_work, daemon=True)
-            _t.start()
-            while _t.is_alive():
-                time.sleep(0.05)
-            _t.join()
-            clear_loader(_loader_ph)
-
-            if "error" in _result:
-                st.error(f"Output generation failed: {_result['error']}")
-            else:
-                qc_report = _result["qc_report"]
-                arrow_matches = _result["arrow_matches"]
-                session.save_qc_report(qc_report)
-                session.save_arrow_matches(arrow_matches)
-                st.session_state["output_pdf_path"] = out_path
-                st.session_state["qc_report"] = qc_report
-                st.session_state["arrow_matches"] = arrow_matches
-                st.session_state["phases_complete"][4] = True
-                session.log_action("phase4_write", qc_report)
-                st.rerun()
-
-    with tb_download:
-        if output_pdf_path and output_pdf_path.exists():
-            st.download_button(
-                "Download PDF",
-                data=output_pdf_path.read_bytes(),
-                file_name="output_acrf.pdf",
-                mime="application/pdf",
-                key="p4_download_btn",
-                use_container_width=True,
-            )
+    if out_pdf and out_pdf.exists():
+        tb_dl.download_button(
+            "Download PDF", data=out_pdf.read_bytes(), file_name="output_acrf.pdf",
+            mime="application/pdf", key="p4_download_btn", use_container_width=True,
+        )
 
 
-# ---------------------------------------------------------------------------
-# C. PDF Preview
-# ---------------------------------------------------------------------------
+@lru_cache(maxsize=32)
+def _render_output_png(path_str: str, mtime_ns: int, size: int, page_idx: int, height: int) -> bytes:
+    with fitz.open(path_str) as doc:
+        page = doc[page_idx]
+        zoom = height / page.rect.height
+        return page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False).tobytes("png")
+
 
 def _render_pdf_preview(output_pdf_path: Path) -> None:
-    """Render inline PDF viewer with height slider and windowed page navigator."""
     st.markdown("---")
     st.subheader("Preview")
-
-    # Read page count once from the PDF
-    with fitz.open(str(output_pdf_path)) as doc:
-        page_count = doc.page_count
-
-    # Initialize height default once
-    if "p4_preview_height" not in st.session_state:
-        st.session_state["p4_preview_height"] = 800
-
-    # Height slider (full width above paginator)
-    height = st.slider(
-        "Viewer height (px)",
-        min_value=400,
-        max_value=1200,
-        step=50,
-        key="p4_preview_height",
-    )
-
-    # Windowed page navigator — same component as Phase 1 / Phase 2
-    page_num = render_page_navigator_windowed(page_count, key="p4_preview_nav")
-
-    page_idx = page_num - 1  # convert 1-indexed to 0-indexed
-    with fitz.open(str(output_pdf_path)) as source_doc:
-        page = source_doc[page_idx]
-        zoom = height / page.rect.height
-        mat = fitz.Matrix(zoom, zoom)
-        pix = page.get_pixmap(matrix=mat, alpha=False)
-        png_bytes = pix.tobytes("png")
-
-    st.image(png_bytes, use_container_width=True)
+    page_count = get_pdf_page_count(output_pdf_path)
+    st.session_state.setdefault("p4_preview_height", 800)
+    height = st.slider("Viewer height (px)", min_value=400, max_value=1200, step=50, key="p4_preview_height")
+    page_idx = render_page_navigator_windowed(page_count, key="p4_preview_nav") - 1
+    info = output_pdf_path.stat()
+    st.image(_render_output_png(str(output_pdf_path), info.st_mtime_ns, info.st_size, page_idx, height), use_container_width=True)

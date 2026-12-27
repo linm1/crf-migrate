@@ -1,38 +1,41 @@
 """Pydantic v2 models for CRF-Migrate profile schema."""
 import re
-from typing import Any
-from pydantic import BaseModel, Field, model_validator, field_validator
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+_VALID_FORM_NAME_STRATEGIES = {"largest_bold_text", "top_left_block"}
+
+
+def _check_regex(pattern: str) -> str:
+    try:
+        re.compile(pattern)
+    except re.error as exc:
+        raise ValueError(f"Invalid regex pattern '{pattern}': {exc}") from exc
+    return pattern
 
 
 class RuleCondition(BaseModel):
+    model_config = {"extra": "forbid"}
     contains: str | None = None
     starts_with: str | None = None
     regex: str | None = None
-    domain_in: str | None = None   # "domain_codes" — references profile's domain_codes list
+    domain_in: str | None = None
     multi_line: bool | None = None
     max_length: int | None = None
     min_length: int | None = None
     subject_is: str | None = None
     fallback: bool | None = None
 
-    model_config = {"extra": "forbid"}  # TR.03: reject unknown condition types
-
     @model_validator(mode="after")
     def validate_regex_syntax(self) -> "RuleCondition":
         if self.regex is not None:
-            try:
-                re.compile(self.regex)
-            except re.error as e:
-                raise ValueError(f"Invalid regex pattern '{self.regex}': {e}") from e
+            _check_regex(self.regex)
         return self
 
 
 class ClassificationRule(BaseModel):
     conditions: RuleCondition
     category: str
-
-
-_VALID_FORM_NAME_STRATEGIES = {"largest_bold_text", "top_left_block"}
 
 
 class FormNameConfig(BaseModel):
@@ -47,8 +50,7 @@ class FormNameConfig(BaseModel):
     def validate_strategy(cls, v: str) -> str:
         if v not in _VALID_FORM_NAME_STRATEGIES:
             raise ValueError(
-                f"Unknown form_name strategy '{v}'. "
-                f"Valid values: {sorted(_VALID_FORM_NAME_STRATEGIES)}"
+                f"Unknown form_name strategy '{v}'. Valid values: {sorted(_VALID_FORM_NAME_STRATEGIES)}"
             )
         return v
 
@@ -60,11 +62,7 @@ class VisitRule(BaseModel):
     @field_validator("regex")
     @classmethod
     def validate_regex(cls, v: str) -> str:
-        try:
-            re.compile(v)
-        except re.error as e:
-            raise ValueError(f"Invalid regex '{v}': {e}") from e
-        return v
+        return _check_regex(v)
 
 
 class AnchorTextConfig(BaseModel):

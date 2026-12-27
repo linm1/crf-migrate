@@ -1,8 +1,10 @@
-"""Core rule evaluation engine -- no PDF or UI dependencies."""
+"""Core rule evaluation engine — no PDF or UI dependencies."""
 import re
 from typing import TypedDict
 
-from src.profile_models import Profile, RuleCondition, VisitRule
+from src.profile_models import Profile, RuleCondition
+
+_VISIT_GROUP_RE = re.compile(r"\{(\d+)\}")
 
 
 class TextBlock(TypedDict):
@@ -13,234 +15,136 @@ class TextBlock(TypedDict):
 
 
 class RuleEngine:
-    """Evaluates profile rules against annotation data.
-
-    All public methods are pure functions of their inputs; no mutable state
-    is written after construction (immutability convention).
-    """
+    """Evaluates immutable profile rules against annotation and page text data."""
 
     def __init__(self, profile: Profile) -> None:
         self._profile = profile
+        self._domain_codes: frozenset[str] = frozenset(profile.domain_codes)
         self._form_name_excludes: list[re.Pattern[str]] = [
-            re.compile(p, re.IGNORECASE)
-            for p in profile.form_name_rules.exclude_patterns
+            re.compile(p, re.IGNORECASE) for p in profile.form_name_rules.exclude_patterns
         ]
-        self._anchor_excludes: list[re.Pattern[str]] = self._form_name_excludes  # same object, same list
+        self._anchor_excludes: list[re.Pattern[str]] = self._form_name_excludes
+        self._compiled_rules = [
+            (
+                rule.category,
+                rule.conditions,
+                re.compile(rule.conditions.regex, re.IGNORECASE) if rule.conditions.regex is not None else None,
+                rule.conditions.contains.lower() if rule.conditions.contains is not None else None,
+                rule.conditions.starts_with.lower() if rule.conditions.starts_with is not None else None,
+                rule.conditions.subject_is.lower() if rule.conditions.subject_is is not None else None,
+                self._describe_rule(i + 1, rule.conditions),
+            )
+            for i, rule in enumerate(profile.classification_rules)
+        ]
+        self._compiled_visits = [(re.compile(vr.regex, re.IGNORECASE), vr.value) for vr in profile.visit_rules]
+        prefix = profile.form_name_rules.label_prefix
+        self._prefix_pat = (
+            re.compile(rf"^{re.escape(prefix.rstrip(':'))}\s*:\s*(.+)$", re.IGNORECASE)
+            if prefix is not None else None
+        )
 
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
+    def _matches(
+        self, cond: RuleCondition, content: str, content_low: str, content_len: int,
+        has_nl: bool, subj_low: str, regex_pat: re.Pattern[str] | None,
+        contains_low: str | None, starts_low: str | None, rule_subj_low: str | None,
+    ) -> bool:
+        if cond.max_length is not None and content_len > cond.max_length:
+            return False
+        if cond.min_length is not None and content_len < cond.min_length:
+            return False
+        if rule_subj_low is not None and subj_low != rule_subj_low:
+            return False
+        if contains_low is not None and contains_low not in content_low:
+            return False
+        if starts_low is not None and not content_low.startswith(starts_low):
+            return False
+        if cond.multi_line is not None and has_nl != cond.multi_line:
+            return False
+        regex_match = regex_pat.search(content) if regex_pat is not None else None
+        if regex_pat is not None and not regex_match:
+            return False
+        if cond.domain_in is not None:
+            groups = regex_match.groups() if regex_match is not None else ()
+            if not groups or groups[0] not in self._domain_codes:
+                return False
+        return True
 
     def classify(self, content: str, subject: str) -> tuple[str, str]:
-        """Evaluate classification_rules in order; return (category, matched_rule).
-
-        First matching rule wins (short-circuit evaluation).
-        Falls back to 'sdtm_mapping' if no rule matches.
-        """
-        for index, rule in enumerate(self._profile.classification_rules):
-            rule_num = index + 1
-            if self._evaluate_conditions(rule.conditions, content, subject):
-                description = self._describe_rule(rule_num, rule.conditions)
-                return rule.category, description
-
+        """Return (category, matched_rule) for the first matching rule, or fallback."""
+        c_low, s_low, c_len, has_nl = content.lower(), subject.lower(), len(content), ("\r" in content or "\n" in content)
+        for category, cond, regex_pat, contains_low, starts_low, rule_subj_low, desc in self._compiled_rules:
+            if self._matches(cond, content, c_low, c_len, has_nl, s_low, regex_pat, contains_low, starts_low, rule_subj_low):
+                return category, desc
         return "sdtm_mapping", "Rule N: ultimate fallback (no rule matched)"
 
-    def extract_form_name(
-        self,
-        text_blocks: list[TextBlock],
-        page_height: float | None = None,
-    ) -> str:
-        """Apply form_name_rules to identify the CRF form title.
-
-        Evaluation order:
-          1. label_prefix: scan blocks for '<prefix>: <value>', return value.
-             Falls through to top-to-bottom scan if no block matches.
-          2. top_region_fraction pre-filter: when page_height is provided and
-             top_region_fraction is set, restrict candidates to blocks whose y0
-             is within the top N% of the true page height.  This prevents footer
-             text (stored at low y in some PDFs) from being picked up.
-          3. Top-to-bottom scan: sort remaining blocks by y0 (ascending) and
-             return the first block that passes min_font_size and exclude_patterns.
-
-        Args:
-            text_blocks: Text blocks extracted from a clean (annotation-free) page.
-            page_height: True page height in PDF points from page.rect.height.
-                         Used to anchor top_region_fraction against a reliable
-                         denominator rather than the max y of text blocks.
-        """
-        config = self._profile.form_name_rules
-
-        # --- 1. label_prefix (priority override) ---
-        if config.label_prefix is not None:
-            prefix_pat = re.compile(
-                rf"^{re.escape(config.label_prefix.rstrip(':'))}\s*:\s*(.+)$",
-                re.IGNORECASE,
-            )
+    def extract_form_name(self, text_blocks: list[TextBlock], page_height: float | None = None) -> str:
+        """Identify the CRF form title using label_prefix, top region filter, and strategy."""
+        cfg = self._profile.form_name_rules
+        if self._prefix_pat is not None:
             for block in text_blocks:
-                m = prefix_pat.match(block["text"].strip())
-                if m:
+                if m := self._prefix_pat.match(block["text"].strip()):
                     return m.group(1).strip()
-            # No block matched — fall through to top-to-bottom scan
-
-        # --- 2. top_region_fraction pre-filter (uses true page height) ---
-        if config.top_region_fraction is not None and page_height and page_height > 0:
-            cutoff = config.top_region_fraction * page_height
+        if cfg.top_region_fraction is not None and page_height and page_height > 0:
+            cutoff = cfg.top_region_fraction * page_height
             eligible = [b for b in text_blocks if b["rect"][1] <= cutoff]
         else:
             eligible = list(text_blocks)
-
-        # --- 3. Strategy-specific scan ---
-        if config.strategy == "top_left_block":
+        if cfg.strategy == "top_left_block":
             return self._scan_top_left_block(eligible)
-
-        # Default: "largest_bold_text" — top-to-bottom scan with min_font_size
-        # Bold blocks first (0 < 1), then largest font (descending), then top-to-bottom
-        sorted_blocks = sorted(
-            eligible, key=lambda b: (0 if b["bold"] else 1, -b["font_size"], b["rect"][1])
-        )
-        for block in sorted_blocks:
+        for block in sorted(eligible, key=lambda b: (0 if b["bold"] else 1, -b["font_size"], b["rect"][1])):
             text = block["text"].strip()
-            if not text:
-                continue
-            if block["font_size"] < config.min_font_size:
-                continue
-            if any(pat.search(text) for pat in self._form_name_excludes):
-                continue
-            return text
-
+            if text and block["font_size"] >= cfg.min_font_size and not any(p.search(text) for p in self._form_name_excludes):
+                return text
         return ""
 
     def _scan_top_left_block(self, eligible: list[TextBlock]) -> str:
-        """Return the topmost left-column block that passes exclude_patterns.
-
-        Left-column threshold: min(block x0) + left_column_tolerance_px.
-        Blocks with x0 > threshold are excluded.  Remaining blocks are sorted
-        by y0 ascending; the first that passes exclude_patterns is returned.
-        min_font_size is intentionally ignored by this strategy.
-        """
         if not eligible:
             return ""
-        tolerance = self._profile.anchor_text_config.left_column_tolerance_px
-        min_x0 = min(b["rect"][0] for b in eligible)
-        left_threshold = min_x0 + tolerance
-        left_column = [b for b in eligible if b["rect"][0] <= left_threshold]
-        sorted_blocks = sorted(left_column, key=lambda b: b["rect"][1])
-        for block in sorted_blocks:
+        thr = min(b["rect"][0] for b in eligible) + self._profile.anchor_text_config.left_column_tolerance_px
+        for block in sorted((b for b in eligible if b["rect"][0] <= thr), key=lambda b: b["rect"][1]):
             text = block["text"].strip()
-            if not text:
-                continue
-            if any(pat.search(text) for pat in self._form_name_excludes):
-                continue
-            return text
+            if text and not any(p.search(text) for p in self._form_name_excludes):
+                return text
         return ""
 
     def extract_visit(self, page_text: str) -> str:
-        """Apply visit_rules to detect the visit label from page text.
-
-        Returns the value string (with capture groups substituted) for the
-        first matching rule, or empty string if no rule matches.
-        """
-        for visit_rule in self._profile.visit_rules:
-            match = re.search(visit_rule.regex, page_text, re.IGNORECASE)
-            if match:
-                value = visit_rule.value
-                for group_index, group_text in enumerate(match.groups(), start=1):
-                    value = value.replace(f"{{{group_index}}}", group_text or "")
-                return value
-
+        """Return single-pass substituted value for the first matching visit rule, or ''."""
+        for pattern, template in self._compiled_visits:
+            if match := pattern.search(page_text):
+                groups = match.groups()
+                return _VISIT_GROUP_RE.sub(
+                    lambda m: (groups[int(m.group(1)) - 1] or "") if 1 <= int(m.group(1)) <= len(groups) else m.group(0),
+                    template,
+                )
         return ""
 
     @property
     def anchor_exclude_patterns(self) -> list[re.Pattern[str]]:
-        """Pre-compiled exclude patterns for anchor text extraction."""
         return self._anchor_excludes
 
     @property
     def form_name_exclude_patterns(self) -> list[re.Pattern[str]]:
-        """Pre-compiled exclude patterns for form name identification."""
         return self._form_name_excludes
 
-    # ------------------------------------------------------------------
-    # Private helpers
-    # ------------------------------------------------------------------
-
-    def _evaluate_conditions(
-        self, cond: RuleCondition, content: str, subject: str
-    ) -> bool:
-        """Return True only when ALL specified conditions are satisfied (AND logic).
-
-        Conditions not set on the rule object (None) are ignored.
-        """
-        # --- length guards ---
-        if cond.max_length is not None and len(content) > cond.max_length:
-            return False
-
-        if cond.min_length is not None and len(content) < cond.min_length:
-            return False
-
-        # --- subject annotation type ---
-        if cond.subject_is is not None:
-            if subject.lower() != cond.subject_is.lower():
-                return False
-
-        # --- substring check (literal, case-insensitive) ---
-        if cond.contains is not None:
-            if cond.contains.lower() not in content.lower():
-                return False
-
-        # --- prefix check (case-insensitive) ---
-        if cond.starts_with is not None:
-            if not content.lower().startswith(cond.starts_with.lower()):
-                return False
-
-        # --- multi-line check ---
-        if cond.multi_line is not None and cond.multi_line:
-            if "\r" not in content and "\n" not in content:
-                return False
-
-        # --- regex + optional domain membership ---
-        regex_match = None
-        if cond.regex is not None:
-            regex_match = re.search(cond.regex, content, re.IGNORECASE)
-            if not regex_match:
-                return False
-
-        if cond.domain_in is not None:
-            # domain_in: "domain_codes" → capture group 1 from regex must be
-            # present in profile.domain_codes.
-            if regex_match is None:
-                return False
-            groups = regex_match.groups()
-            if not groups or groups[0] not in self._profile.domain_codes:
-                return False
-
-        if cond.fallback:
-            return True
-
-        return True
+    def _evaluate_conditions(self, cond: RuleCondition, content: str, subject: str) -> bool:
+        return self._matches(
+            cond, content, content.lower(), len(content), "\r" in content or "\n" in content, subject.lower(),
+            re.compile(cond.regex, re.IGNORECASE) if cond.regex is not None else None,
+            cond.contains.lower() if cond.contains is not None else None,
+            cond.starts_with.lower() if cond.starts_with is not None else None,
+            cond.subject_is.lower() if cond.subject_is is not None else None,
+        )
 
     def _describe_rule(self, rule_num: int, cond: RuleCondition) -> str:
-        """Build a human-readable description for the matched rule."""
-        parts: list[str] = []
-
-        if cond.fallback:
-            parts.append("fallback")
-        if cond.subject_is is not None:
-            parts.append(f"subject_is='{cond.subject_is}'")
-        if cond.max_length is not None:
-            parts.append(f"max_length={cond.max_length}")
-        if cond.min_length is not None:
-            parts.append(f"min_length={cond.min_length}")
-        if cond.contains is not None:
-            parts.append(f"contains='{cond.contains}'")
-        if cond.starts_with is not None:
-            parts.append(f"starts_with='{cond.starts_with}'")
-        if cond.multi_line:
-            parts.append("multi_line")
-        if cond.regex is not None:
-            parts.append(f"regex='{cond.regex}'")
-        if cond.domain_in is not None:
-            parts.append("domain_in=domain_codes")
-
-        description = ", ".join(parts) if parts else "conditions"
-        return f"Rule {rule_num}: {description}"
+        parts = [
+            *(["fallback"] if cond.fallback else []),
+            *([f"subject_is='{cond.subject_is}'"] if cond.subject_is is not None else []),
+            *([f"max_length={cond.max_length}"] if cond.max_length is not None else []),
+            *([f"min_length={cond.min_length}"] if cond.min_length is not None else []),
+            *([f"contains='{cond.contains}'"] if cond.contains is not None else []),
+            *([f"starts_with='{cond.starts_with}'"] if cond.starts_with is not None else []),
+            *(["multi_line"] if cond.multi_line else []),
+            *([f"regex='{cond.regex}'"] if cond.regex is not None else []),
+            *(["domain_in=domain_codes"] if cond.domain_in is not None else []),
+        ]
+        return f"Rule {rule_num}: {', '.join(parts) if parts else 'conditions'}"

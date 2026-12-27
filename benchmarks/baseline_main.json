@@ -1,0 +1,32 @@
+{
+  "counts": {
+    "annots100": 500,
+    "fields100": 1800,
+    "arrows100": 20,
+    "annots300": 1500,
+    "fields300": 5400
+  },
+  "lines": {
+    "app.py": 356,
+    "src": 5187,
+    "ui": 3701,
+    "total": 9244
+  },
+  "timings_ms": {
+    "extract_annotations_100p_ms": 330.273,
+    "extract_arrows_100p_20arr_ms": 200.819,
+    "extract_arrows_100p_0arr_ms": 205.993,
+    "extract_fields_100p_ms": 111.398,
+    "match_annotations_100p_ms": 2051.37,
+    "match_annotations_300p_ms": 16638.832,
+    "match_annotations_unique_300x600_ms": 709.955,
+    "resolve_arrows_100p_20arr_ms": 47.363,
+    "write_annotations_100p_500ann_20arr_ms": 895.12,
+    "csv_roundtrip_500ann_ms": 52.635,
+    "session_roundtrip_100p_ms": 69.71,
+    "ui_preview_10x_ms": 93.473,
+    "ui_picker_1800f_10x_ms": 51.082,
+    "pipeline_100p_total_no_write_ms": 2741.223,
+    "pipeline_100p_total_with_write_ms": 3636.343
+  }
+}

@@ -1,14 +1,4 @@
-"""Phase 3: Match source annotations to target CRF fields.
-
-Four cascading passes:
-  1. Exact   — same form_name + identical anchor_text/label (case- and whitespace-sensitive)
-  2. Fuzzy same-form — rapidfuzz token_sort_ratio within same form and page rank
-  3. Fuzzy cross-form — rapidfuzz token_sort_ratio across all forms
-  4. Position fallback — coordinate scaling; domain_label uses absolute position
-
-Passes 2 and 3 use bipartite (optimal) matching via scipy.optimize.linear_sum_assignment
-when scipy is available, falling back to greedy iteration otherwise.
-"""
+"""Phase 3: Match source annotations to target CRF fields and resolve arrow heads."""
 from __future__ import annotations
 
 import math
@@ -18,7 +8,7 @@ from pathlib import Path
 
 import fitz  # PyMuPDF
 import numpy as np
-from rapidfuzz import fuzz
+from rapidfuzz import fuzz, process
 
 from src.models import AnnotationRecord, ArrowMatch, ArrowRecord, FieldRecord, MatchRecord
 from src.pdf_utils import get_text_blocks
@@ -30,48 +20,38 @@ try:
 except (ImportError, TypeError):
     _SCIPY_AVAILABLE = False
 
-_norm = lambda s: s.strip().lower()  # noqa: E731
+_ARROW_HEAD_SEARCH_INFLATE_PT = 30.0
+_ARROW_SKIP_DUPLICATE_PARENT_ANNOTATION_ID = "duplicate_parent_annotation_id"
+_ARROW_TRANSFORM_RADIUS_PT, _ARROW_TRANSFORM_TEXT_THRESHOLD = 60.0, 60.0
+_ARROW_TRANSFORM_MARGIN_PT, _ARROW_TRANSFORM_SCALE_TOLERANCE = 6.0, 0.05
+_ARROW_FUZZY_TIE_EPSILON, _PARALLEL_CDIST_MIN = 1.0, 20_000
+_ARROW_SKIP_NO_HEAD_MATCH = "head_outside_radius_and_fuzzy"
 
 
-def _build_page_rank_map(records: list, key_fn) -> dict:
-    """Return {norm_form_name: {page_number: page_rank}} with 1-based ranks.
+def _norm(s: str) -> str:
+    return s.strip().lower()
 
-    Page rank is the relative order in which a form appears across pages,
-    sorted by ascending page number. Computed independently per record list
-    (annotations or fields). Records must have .form_name and .page attributes.
-    """
-    form_pages: dict[str, list[int]] = {}
+
+def _intern(items) -> tuple[list[str], list[int]]:
+    mapping: dict[str, int] = {}
+    idx = [mapping.setdefault(s, len(mapping)) for s in items]
+    return list(mapping), idx
+
+
+def _group_pages_by_form(records: list, key_fn) -> dict[str, list[int]]:
+    pages: dict[str, set[int]] = defaultdict(set)
     for r in records:
-        nf = key_fn(r)
-        if nf not in form_pages:
-            form_pages[nf] = []
-        if r.page not in form_pages[nf]:
-            form_pages[nf].append(r.page)
-    return {
-        nf: {pg: rank + 1 for rank, pg in enumerate(sorted(pages))}
-        for nf, pages in form_pages.items()
-    }
+        pages[key_fn(r)].add(r.page)
+    return {nf: sorted(pgs) for nf, pgs in pages.items()}
+
+
+def _build_page_rank_map(records: list, key_fn) -> dict[str, dict[int, int]]:
+    return {nf: {pg: i + 1 for i, pg in enumerate(pgs)} for nf, pgs in _group_pages_by_form(records, key_fn).items()}
 
 
 def _build_form_clusters(records: list, key_fn) -> dict[str, list[list[int]]]:
-    """Return {norm_form_name: list_of_clusters} where each cluster is a sorted
-    list of contiguous page numbers belonging to that form.
-
-    A page joins the current cluster when its number is exactly last_page + 1;
-    otherwise a new cluster starts. Strict adjacency captures the structural
-    signal that non-contiguous pages belong to different visits.
-    """
-    form_pages: dict[str, list[int]] = {}
-    for r in records:
-        nf = key_fn(r)
-        if nf not in form_pages:
-            form_pages[nf] = []
-        if r.page not in form_pages[nf]:
-            form_pages[nf].append(r.page)
-
     result: dict[str, list[list[int]]] = {}
-    for nf, pages in form_pages.items():
-        sorted_pages = sorted(pages)
+    for nf, sorted_pages in _group_pages_by_form(records, key_fn).items():
         clusters: list[list[int]] = []
         for pg in sorted_pages:
             if clusters and pg == clusters[-1][-1] + 1:
@@ -82,1088 +62,410 @@ def _build_form_clusters(records: list, key_fn) -> dict[str, list[list[int]]]:
     return result
 
 
-def _merge_form_clusters(
-    derived: dict[str, list[list[int]]],
-    override: dict[str, list[list[int]]] | None,
-) -> dict[str, list[list[int]]]:
-    """Apply TOC-derived overrides on top of contiguity-derived clusters.
-
-    For each form in override, intersect the override page ranges with the
-    pages already present in derived[form] to produce the same-form cluster
-    list restricted to pages that actually carry records. Empty override
-    clusters are dropped. Forms absent from override keep their derived
-    clustering unchanged.
-    """
+def _merge_form_clusters(derived: dict[str, list[list[int]]], override: dict[str, list[list[int]]] | None) -> dict[str, list[list[int]]]:
     if not override:
         return derived
     merged = dict(derived)
     for nf, ov_clusters in override.items():
-        derived_pages = {pg for cl in derived.get(nf, []) for pg in cl}
-        if not derived_pages:
-            continue
-        new_clusters: list[list[int]] = []
-        for cl in ov_clusters:
-            filtered = sorted(p for p in cl if p in derived_pages)
-            if filtered:
-                new_clusters.append(filtered)
-        if new_clusters:
-            merged[nf] = new_clusters
+        pages = {pg for cl in derived.get(nf, []) for pg in cl}
+        if pages and (non_empty := [c for cl in ov_clusters if (c := sorted(p for p in cl if p in pages))]):
+            merged[nf] = non_empty
     return merged
 
 
-def _cluster_rank(page: int, clusters: list[list[int]]) -> tuple[int, int]:
-    """Return (cluster_idx, page_in_cluster_idx) both 1-based for the given page.
-
-    Returns (0, 0) if page is not found in any cluster.
-    """
-    for ci, cluster in enumerate(clusters):
-        for pi, pg in enumerate(cluster):
-            if pg == page:
-                return (ci + 1, pi + 1)
-    return (0, 0)
+def _build_cluster_rank_lookup(clusters: dict[str, list[list[int]]]) -> dict[str, dict[int, tuple[int, int]]]:
+    return {form: {pg: (ci + 1, pi + 1) for ci, cl in enumerate(cls) for pi, pg in enumerate(cl)} for form, cls in clusters.items()}
 
 
-def _apply_anchor_offset(
-    annot_rect: list[float],
-    anchor_rect: list[float],
-    field_rect: list[float],
-) -> list[float]:
-    """Compute target_rect by replicating the source offset between an annotation
-    and its anchor text label onto the target field label position.
-
-    The annotation's width and height are preserved from the source.
-
-    Args:
-        annot_rect:  Source annotation bounding box [x0, y0, x1, y1].
-        anchor_rect: Source anchor text label bounding box [x0, y0, x1, y1].
-        field_rect:  Target field label bounding box [x0, y0, x1, y1].
-
-    Returns:
-        Target annotation bounding box [x0, y0, x1, y1].
-    """
-    dx = annot_rect[0] - anchor_rect[0]
-    dy = annot_rect[1] - anchor_rect[1]
-    w = annot_rect[2] - annot_rect[0]
-    h = annot_rect[3] - annot_rect[1]
-    x0 = field_rect[0] + dx
-    y0 = field_rect[1] + dy
-    return [x0, y0, x0 + w, y0 + h]
+def _build_peer_index(fields: list[FieldRecord]) -> dict[tuple[int, str], list[FieldRecord]]:
+    grouped: dict[tuple[int, str], list[tuple[float, int, FieldRecord]]] = defaultdict(list)
+    for idx, f in enumerate(fields):
+        grouped[(f.page, _norm(f.label))].append((f.rect[0], idx, f))
+    return {k: [e[2] for e in sorted(v)[:2]] for k, v in grouped.items()}
 
 
-def _is_oob(rect: list[float], page_w: float, page_h: float) -> bool:
-    """Return True if rect falls outside [0, page_w] x [0, page_h].
-
-    Skipped when page_w or page_h is 0 (unknown dimensions).
-    """
-    if page_w <= 0 or page_h <= 0:
-        return False
-    return rect[0] < 0 or rect[1] < 0 or rect[2] > page_w or rect[3] > page_h
+def _apply_anchor_offset(annot_rect: list[float], anchor_rect: list[float], field_rect: list[float]) -> list[float]:
+    x0, y0 = field_rect[0] + annot_rect[0] - anchor_rect[0], field_rect[1] + annot_rect[1] - anchor_rect[1]
+    return [x0, y0, x0 + annot_rect[2] - annot_rect[0], y0 + annot_rect[3] - annot_rect[1]]
 
 
-def _clamp_to_page(
-    rect: list[float], page_w: float, page_h: float
-) -> tuple[list[float], bool]:
-    """Clamp rect to [0, page_w] x [0, page_h]. Returns (clamped_rect, was_adjusted)."""
+def _clamp_to_page(rect: list[float], page_w: float, page_h: float) -> tuple[list[float], bool]:
     if page_w <= 0 or page_h <= 0:
         return rect, False
-    x0 = max(0.0, min(rect[0], page_w))
-    y0 = max(0.0, min(rect[1], page_h))
-    x1 = max(0.0, min(rect[2], page_w))
-    y1 = max(0.0, min(rect[3], page_h))
-    clamped = [x0, y0, x1, y1]
-    was_adjusted = bool(x0 != rect[0] or y0 != rect[1] or x1 != rect[2] or y1 != rect[3])
-    return clamped, was_adjusted
+    clamped = [max(0.0, min(rect[0], page_w)), max(0.0, min(rect[1], page_h)), max(0.0, min(rect[2], page_w)), max(0.0, min(rect[3], page_h))]
+    return clamped, clamped != rect
 
 
 def _apply_placement_guard(
-    target_rect: list[float],
-    matched_field: "FieldRecord",
-    all_fields: list["FieldRecord"],
-    annot_rect: list[float] | None = None,
+    target_rect: list[float], matched_field: FieldRecord, all_fields: list[FieldRecord],
+    annot_rect: list[float] | None = None, _peer_index: dict[tuple[int, str], list[FieldRecord]] | None = None,
 ) -> tuple[list[float], bool]:
-    """Apply OOB fallback then clamp, returning (final_rect, was_adjusted).
-
-    If target_rect is out-of-bounds:
-      1. Find all fields on the same page with the same label (case-insensitive).
-      2. Use the leftmost one (smallest rect[0]) as the fallback origin.
-      3. If annot_rect is provided, preserve the source annotation's w×h.
-    Then always apply _clamp_to_page as a final safety net.
-    """
-    page_w = matched_field.page_width
-    page_h = matched_field.page_height
-    adjusted = False
-
-    if _is_oob(target_rect, page_w, page_h):
-        peers = [
-            f for f in all_fields
-            if f.page == matched_field.page
-            and _norm(f.label) == _norm(matched_field.label)
-            and f.id != matched_field.id
-        ]
-        if peers:
-            leftmost = min(peers, key=lambda f: f.rect[0])
+    pw, ph, adjusted = matched_field.page_width, matched_field.page_height, False
+    if pw > 0 and ph > 0 and (target_rect[0] < 0 or target_rect[1] < 0 or target_rect[2] > pw or target_rect[3] > ph):
+        norm_lbl = _norm(matched_field.label)
+        cands = _peer_index.get((matched_field.page, norm_lbl), ()) if _peer_index is not None else sorted(
+            (f for f in all_fields if f.page == matched_field.page and _norm(f.label) == norm_lbl), key=lambda f: f.rect[0]
+        )
+        if (leftmost := next((f for f in cands if f.id != matched_field.id), None)) is not None:
             fb = list(leftmost.rect)
-            if annot_rect is not None:
-                w = abs(annot_rect[2] - annot_rect[0])
-                h = abs(annot_rect[3] - annot_rect[1])
-                target_rect = [fb[0], fb[1], fb[0] + w, fb[1] + h]
-            else:
-                target_rect = fb
+            target_rect = (
+                [fb[0], fb[1], fb[0] + abs(annot_rect[2] - annot_rect[0]), fb[1] + abs(annot_rect[3] - annot_rect[1])]
+                if annot_rect is not None else fb
+            )
             adjusted = True
+    clamped, clamped_flag = _clamp_to_page(target_rect, pw, ph)
+    return clamped, adjusted or clamped_flag
 
-    clamped, clamp_fired = _clamp_to_page(target_rect, page_w, page_h)
-    return clamped, adjusted or clamp_fired
 
-
-def _check_dim_guard(
-    final_rect: list[float],
-    annot_rect: list[float],
-    threshold: float = 2.0,
-) -> bool:
-    """Return True if final rect dimensions deviate more than threshold× from source."""
-    src_w = abs(annot_rect[2] - annot_rect[0])
-    src_h = abs(annot_rect[3] - annot_rect[1])
-    dst_w = abs(final_rect[2] - final_rect[0])
-    dst_h = abs(final_rect[3] - final_rect[1])
-    if src_w > 0 and (dst_w / src_w > threshold or dst_w / src_w < 1.0 / threshold):
-        return True
-    if src_h > 0 and (dst_h / src_h > threshold or dst_h / src_h < 1.0 / threshold):
-        return True
+def _check_dim_guard(final_rect: list[float], annot_rect: list[float], threshold: float = 2.0) -> bool:
+    for i in (0, 1):
+        src_d, dst_d = abs(annot_rect[i + 2] - annot_rect[i]), abs(final_rect[i + 2] - final_rect[i])
+        if src_d > 0 and (dst_d / src_d > threshold or dst_d / src_d < 1.0 / threshold):
+            return True
     return False
 
 
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
+def _emit_field_match(
+    annot: AnnotationRecord, field: FieldRecord, match_type: str, confidence: float,
+    status: str, all_fields: list[FieldRecord], peer_index: dict[tuple[int, str], list[FieldRecord]] | None = None,
+) -> MatchRecord:
+    ar = list(annot.rect)
+    raw = _apply_anchor_offset(ar, annot.anchor_rect, list(field.rect)) if annot.anchor_rect else list(field.rect)
+    rect, adj = _apply_placement_guard(raw, field, all_fields, annot_rect=ar, _peer_index=peer_index)
+    return MatchRecord(
+        annotation_id=annot.id, field_id=field.id, match_type=match_type, confidence=confidence,
+        target_rect=rect, target_page=field.page, placement_adjusted=adj or _check_dim_guard(rect, ar), status=status,
+    )
 
-def _compute_scaled_rect(
-    rect: list[float],
-    source_dims: tuple[float, float],
-    target_dims: tuple[float, float],
-) -> list[float]:
-    """Scale a rect from source page coordinates to target page coordinates."""
-    sx = target_dims[0] / source_dims[0]
-    sy = target_dims[1] / source_dims[1]
+
+def _compute_scaled_rect(rect: list[float], src: tuple[float, float], tgt: tuple[float, float]) -> list[float]:
+    if src[0] <= 0 or src[1] <= 0:
+        return list(rect)
+    sx, sy = tgt[0] / src[0], tgt[1] / src[1]
     return [rect[0] * sx, rect[1] * sy, rect[2] * sx, rect[3] * sy]
 
 
 def _visit_match(a: str, b: str) -> float:
-    """Return a visit similarity score between two visit label strings.
-
-    Returns:
-        1.0  — both non-empty and equal (case-insensitive)
-        0.5  — both non-empty and one contains the other (case-insensitive)
-        0.0  — either is empty, or no containment relationship
-    """
     if not a or not b:
         return 0.0
-    a_low, b_low = a.lower(), b.lower()
-    if a_low == b_low:
-        return 1.0
-    if a_low in b_low or b_low in a_low:
-        return 0.5
-    return 0.0
+    al, bl = a.lower(), b.lower()
+    return 1.0 if al == bl else 0.5 if (al in bl or bl in al) else 0.0
 
 
-def _adjusted_score(annot: AnnotationRecord, field: FieldRecord, visit_boost: float) -> float:
-    """Return raw fuzzy score (0-100) plus optional visit boost.
-
-    Lowercases both sides before scoring: rapidfuzz.token_sort_ratio is
-    case-sensitive by default, and the exact pass is now case-sensitive too,
-    so fuzzy must absorb any case drift between source anchor_text and
-    target field label.
-    """
-    raw = fuzz.token_sort_ratio(annot.anchor_text.lower(), field.label.lower())
-    boost = visit_boost * _visit_match(annot.visit, field.visit)
-    return raw + boost
-
-
-def _bipartite_assign(
-    annots: list[AnnotationRecord],
-    fields: list[FieldRecord],
-    score_fn,
-    threshold_pct: float,
-) -> list[tuple[int, int, float]]:
-    """Return (annot_idx, field_idx, score) pairs via optimal bipartite matching.
-
-    Uses scipy.optimize.linear_sum_assignment when available; falls back to
-    greedy iteration and emits RuntimeWarning when scipy is absent.
-    Cells where score < threshold are zeroed out; if the matrix is all-zero
-    the function returns early to avoid spurious zero-score assignments.
-    """
-    if not annots or not fields:
+def _solve_assignment_matrix(matrix: np.ndarray, threshold_pct: float) -> list[tuple[int, int, float]]:
+    if matrix.size == 0 or matrix.max() == 0.0:
         return []
-
-    m, n = len(annots), len(fields)
-    matrix = np.zeros((m, n), dtype=float)
-    for i, annot in enumerate(annots):
-        for j, field in enumerate(fields):
-            s = score_fn(annot, field)
-            if s >= threshold_pct:
-                matrix[i, j] = s
-
-    if matrix.max() == 0.0:
-        return []
-
     if _SCIPY_AVAILABLE:
-        row_ind, col_ind = _lsa(-matrix)
-        return [
-            (int(r), int(c), float(matrix[r, c]))
-            for r, c in zip(row_ind, col_ind)
-            if matrix[r, c] >= threshold_pct
-        ]
-
-    # Greedy fallback — emits a warning so callers know scipy is missing
-    warnings.warn(
-        "scipy is not available; falling back to greedy matching in fuzzy passes.",
-        RuntimeWarning,
-        stacklevel=4,
-    )
-    used_fields: set[int] = set()
-    results = []
-    for i in range(m):
-        best_j, best_score = -1, -1.0
-        for j in range(n):
-            if j not in used_fields and matrix[i, j] > best_score:
-                best_score = matrix[i, j]
-                best_j = j
-        if best_j >= 0 and best_score >= threshold_pct:
-            results.append((i, best_j, best_score))
-            used_fields.add(best_j)
+        ar, ac = np.flatnonzero(matrix.any(axis=1)), np.flatnonzero(matrix.any(axis=0))
+        sub = matrix[np.ix_(ar, ac)]
+        return [(int(ar[r]), int(ac[c]), float(sub[r, c])) for r, c in zip(*_lsa(-sub)) if sub[r, c] >= threshold_pct]
+    warnings.warn("scipy is not available; falling back to greedy matching in fuzzy passes.", RuntimeWarning, stacklevel=4)
+    used, results = set(), []
+    for i in range(matrix.shape[0]):
+        best_j, best_s = max(((j, float(matrix[i, j])) for j in range(matrix.shape[1]) if j not in used), key=lambda x: x[1], default=(-1, -1.0))
+        if best_j >= 0 and best_s >= threshold_pct:
+            results.append((i, best_j, best_s))
+            used.add(best_j)
     return results
 
 
-def _prox_assign(annots, candidate_fields, results, unmatched_annot_ids, emit_fn, row_y_fn):
-    """Assign each annotation to the nearest unclaimed field by anchor Y.
+def _bipartite_fuzzy_assign(
+    annots: list[AnnotationRecord], fields: list[FieldRecord], visit_boost: float, threshold_pct: float
+) -> list[tuple[int, int, float]]:
+    if not annots or not fields:
+        return []
+    uniq_a, a_idx = _intern([a.anchor_text.lower() for a in annots])
+    uniq_f, f_idx = _intern([f.label.lower() for f in fields])
+    workers = -1 if len(uniq_a) * len(uniq_f) >= _PARALLEL_CDIST_MIN else 1
+    raw_u = process.cdist(uniq_a, uniq_f, scorer=fuzz.token_sort_ratio, dtype=np.float64, workers=workers)
+    if raw_u.size == 0 or float(raw_u.max()) + max(0.0, visit_boost) < threshold_pct:
+        return []
+    if visit_boost != 0.0:
+        uva, vai = _intern([a.visit.lower() for a in annots])
+        uvf, vfi = _intern([f.visit.lower() for f in fields])
+        boost_u = np.array([[visit_boost * _visit_match(va, vf) for vf in uvf] for va in uva], dtype=np.float64)
+        active_ua = (raw_u + boost_u.max()).max(axis=1) >= threshold_pct
+        active_uf = (raw_u + boost_u.max()).max(axis=0) >= threshold_pct
+        if not (active_ua.any() and active_uf.any()):
+            return []
+        cand_a = [i for i, ai in enumerate(a_idx) if active_ua[ai]]
+        cand_f = [j for j, fj in enumerate(f_idx) if active_uf[fj]]
+        if not cand_a or not cand_f:
+            return []
+        ca_ai = [a_idx[i] for i in cand_a]
+        cf_fj = [f_idx[j] for j in cand_f]
+        ca_vi = [vai[i] for i in cand_a]
+        cf_vj = [vfi[j] for j in cand_f]
+        sub = raw_u[np.ix_(ca_ai, cf_fj)] + boost_u[np.ix_(ca_vi, cf_vj)]
+        sub[sub < threshold_pct] = 0.0
+        return [(cand_a[r], cand_f[c], s) for r, c, s in _solve_assignment_matrix(sub, threshold_pct)]
+    active_ua = raw_u.max(axis=1) >= threshold_pct
+    active_uf = raw_u.max(axis=0) >= threshold_pct
+    cand_a = [i for i, ai in enumerate(a_idx) if active_ua[ai]]
+    cand_f = [j for j, fj in enumerate(f_idx) if active_uf[fj]]
+    if not cand_a or not cand_f:
+        return []
+    sub = raw_u[np.ix_([a_idx[i] for i in cand_a], [f_idx[j] for j in cand_f])]
+    sub[sub < threshold_pct] = 0.0
+    return [(cand_a[r], cand_f[c], s) for r, c, s in _solve_assignment_matrix(sub, threshold_pct)]
 
-    Used when candidate_fields outnumbers annots so that row-index arithmetic
-    (which always starts at index 0) would map annotations to the wrong fields.
-    Greedy nearest-neighbour in anchor-Y order; ties broken by document order.
-    """
-    claimed: set[int] = set()
-    sorted_by_y = sorted(range(len(annots)), key=lambda i: row_y_fn(annots[i]))
-    assignments: dict[str, "FieldRecord"] = {}
-    for i in sorted_by_y:
-        a = annots[i]
-        ay = row_y_fn(a)
-        best_fi, best_dist = -1, float("inf")
-        for fi, f in enumerate(candidate_fields):
-            if fi in claimed:
-                continue
-            d = abs(f.rect[1] - ay)
-            if d < best_dist:
-                best_dist, best_fi = d, fi
+
+def _row_y(annot: AnnotationRecord) -> float:
+    return annot.anchor_rect[1] if annot.anchor_rect else annot.rect[1]
+
+
+def _assign_row_indices(annots: list[AnnotationRecord], row_y_fn=_row_y) -> list[int]:
+    order = sorted(range(len(annots)), key=lambda i: (annots[i].page, row_y_fn(annots[i])))
+    row_for, row_idx, prev_pg, prev_y = {}, 0, None, None
+    for i in order:
+        a, y = annots[i], row_y_fn(annots[i])
+        if prev_pg is not None and (a.page != prev_pg or abs(y - prev_y) > 5.0):
+            row_idx += 1
+        row_for[i], prev_pg, prev_y = row_idx, a.page, y
+    return [row_for[i] for i in range(len(annots))]
+
+
+def _prox_assign(annots, candidate_fields, results, unmatched_annot_ids, emit_fn, row_y_fn) -> None:
+    """Assign each co-located sibling row group to the nearest unclaimed field by anchor Y."""
+    groups: dict[int, list[AnnotationRecord]] = defaultdict(list)
+    for a, ridx in zip(annots, _assign_row_indices(annots, row_y_fn)):
+        groups[ridx].append(a)
+    claimed, assignments = set(), {}
+    for _, grp in sorted(groups.items(), key=lambda kv: min(row_y_fn(a) for a in kv[1])):
+        gy = min(row_y_fn(a) for a in grp)
+        best_fi, _ = min(((fi, abs(f.rect[1] - gy)) for fi, f in enumerate(candidate_fields) if fi not in claimed), key=lambda x: x[1], default=(-1, 0.0))
+        chosen = candidate_fields[best_fi] if best_fi >= 0 else candidate_fields[-1]
         if best_fi >= 0:
             claimed.add(best_fi)
-            assignments[a.id] = candidate_fields[best_fi]
+        for a in grp:
+            assignments[a.id] = chosen
     for a in annots:
-        field = assignments.get(a.id, candidate_fields[-1])
-        results.append(emit_fn(a, field))
+        results.append(emit_fn(a, assignments[a.id]))
         unmatched_annot_ids.discard(a.id)
 
 
 def _exact_pass(
-    annotations: list[AnnotationRecord],
-    fields: list[FieldRecord],
-    unmatched_annot_ids: set[str],
-    exact_threshold: float,
-    src_clusters: dict[str, list[list[int]]] | None = None,
-    tgt_clusters: dict[str, list[list[int]]] | None = None,
+    annotations: list[AnnotationRecord], fields: list[FieldRecord], unmatched_annot_ids: set[str],
+    exact_threshold: float, src_clusters: dict[str, list[list[int]]] | None = None,
+    tgt_clusters: dict[str, list[list[int]]] | None = None, _peer_index: dict[tuple[int, str], list[FieldRecord]] | None = None,
 ) -> list[MatchRecord]:
-    """Pass 1: exact form_name + anchor_text == field label (case-insensitive).
-
-    For annotations and fields that share the same form and label, the Nth
-    annotation (sorted globally by page then y0) is paired with the Nth field
-    (sorted globally by page then y0). If annotations outnumber fields and all
-    source annotations share one page (same-page repeating rows with a single
-    target field), extras are pinned to the last field. Otherwise surplus
-    annotations fall through to later passes. Mutates `unmatched_annot_ids`
-    in place.
-
-    When src_clusters/tgt_clusters are provided the multi-page branch buckets
-    by (cluster_idx, page_in_cluster_idx) so that repeating forms (one cluster
-    per visit) are aligned at the visit level, not just at the full-form level.
-    """
+    """Pass 1: exact form_name (ci) + label (case-sensitive) with visit-cluster alignment."""
     results: list[MatchRecord] = []
-
-    # Case-sensitive label key for exact_pass only. Annotation migration assumes
-    # source/target CRFs use the same label casing; "Head Circumference" (form
-    # title) and "HEAD CIRCUMFERENCE" (sub-header) are distinct SDTM labels that
-    # case-insensitive matching incorrectly conflates. form_name stays case-
-    # insensitive (vendors vary). If casing drifts the annotation falls through
-    # to the fuzzy passes, which remain case-insensitive.
-    _label_key = lambda s: s.strip()  # noqa: E731
-
-    # Build (norm_form, label) -> [annotations sorted by (page, y0)]
-    annot_groups: dict[tuple[str, str], list[AnnotationRecord]] = {}
-    for annot in annotations:
-        if annot.id not in unmatched_annot_ids:
-            continue
-        if not annot.anchor_text.strip():
-            continue
-        key = (_norm(annot.form_name), _label_key(annot.anchor_text))
-        annot_groups.setdefault(key, []).append(annot)
-    for key in annot_groups:
-        annot_groups[key].sort(key=lambda a: (a.page, a.rect[1]))
-
-    # Build (norm_form, label) -> [fields sorted by (page, y0)]
-    # Deduplicate fields that share the same (form, label, page, y_row): when a label
-    # row produces both a section_header and a text_field at the same y, keep only the
-    # first one encountered after sorting — section_header is the positional anchor used
-    # by _apply_anchor_offset, so it is always the correct match target.
-    field_groups: dict[tuple[str, str], list[FieldRecord]] = {}
-    for field in fields:
-        if field.field_type == "checkbox":
-            continue
-        key = (_norm(field.form_name), _label_key(field.label))
-        field_groups.setdefault(key, []).append(field)
-    for key in field_groups:
-        field_groups[key].sort(key=lambda f: (f.page, f.rect[1], 0 if f.field_type != "checkbox" else 1))
-        # Remove duplicate rows: drop any field whose (page, y0) is within 5px of its predecessor
+    annot_groups: dict[tuple[str, str], list[AnnotationRecord]] = defaultdict(list)
+    for a in annotations:
+        if a.id in unmatched_annot_ids and a.anchor_text.strip():
+            annot_groups[(_norm(a.form_name), a.anchor_text.strip())].append(a)
+    field_groups: dict[tuple[str, str], list[FieldRecord]] = defaultdict(list)
+    for f in fields:
+        if f.field_type != "checkbox":
+            field_groups[(_norm(f.form_name), f.label.strip())].append(f)
+    for grp in annot_groups.values():
+        grp.sort(key=lambda a: (a.page, a.rect[1]))
+    for key, grp in field_groups.items():
+        grp.sort(key=lambda f: (f.page, f.rect[1]))
         deduped: list[FieldRecord] = []
-        for f in field_groups[key]:
+        for f in grp:
             if not deduped or f.page != deduped[-1].page or abs(f.rect[1] - deduped[-1].rect[1]) > 5.0:
                 deduped.append(f)
         field_groups[key] = deduped
 
-    # Fallback to full-form rank maps when cluster maps are not provided (e.g. direct
-    # calls from tests that predate the cluster API).
-    _src_clusters = src_clusters if src_clusters is not None else _build_form_clusters(
-        annotations, lambda a: _norm(a.form_name)
-    )
-    _tgt_clusters = tgt_clusters if tgt_clusters is not None else _build_form_clusters(
-        fields, lambda f: _norm(f.form_name)
-    )
+    s_cls = src_clusters if src_clusters is not None else _build_form_clusters(annotations, lambda a: _norm(a.form_name))
+    t_cls = tgt_clusters if tgt_clusters is not None else _build_form_clusters(fields, lambda f: _norm(f.form_name))
+    s_lk, t_lk = _build_cluster_rank_lookup(s_cls), _build_cluster_rank_lookup(t_cls)
+    peer_index = _peer_index if _peer_index is not None else _build_peer_index(fields)
+    emit = lambda a, f: _emit_field_match(a, f, "exact", exact_threshold, "approved", fields, peer_index)  # noqa: E731
 
-    def _emit_match(annot: AnnotationRecord, field: FieldRecord) -> MatchRecord:
-        annot_rect = list(annot.rect)
-        final_rect, placement_adjusted = _apply_placement_guard(
-            _apply_anchor_offset(annot_rect, annot.anchor_rect, list(field.rect))
-            if annot.anchor_rect
-            else list(field.rect),
-            field,
-            fields,
-            annot_rect=annot_rect,
-        )
-        placement_adjusted = placement_adjusted or _check_dim_guard(final_rect, annot_rect)
-        return MatchRecord(
-            annotation_id=annot.id,
-            field_id=field.id,
-            match_type="exact",
-            confidence=exact_threshold,
-            target_rect=final_rect,
-            target_page=field.page,
-            placement_adjusted=placement_adjusted,
-            status="approved",
-        )
+    def _assign(annots: list[AnnotationRecord], c_fields: list[FieldRecord]) -> None:
+        rows = _assign_row_indices(annots)
+        if len(c_fields) > (max(rows) + 1 if rows else 0) > 1 and len({f.page for f in c_fields}) == 1:
+            _prox_assign(annots, c_fields, results, unmatched_annot_ids, emit, _row_y)
+        else:
+            for a, ridx in zip(annots, rows):
+                results.append(emit(a, c_fields[min(ridx, len(c_fields) - 1)]))
+                unmatched_annot_ids.discard(a.id)
 
-    def _row_y(annot: AnnotationRecord) -> float:
-        """Y used for row grouping. Prefers anchor_rect (semantic ground truth —
-        the field the source author tied the annotation to). Falls back to the
-        annotation's own rect Y when anchor_rect is missing.
-        """
-        return annot.anchor_rect[1] if annot.anchor_rect else annot.rect[1]
-
-    def _assign_row_indices(annots: list[AnnotationRecord]) -> list[int]:
-        """Assign a row index to each annotation.
-
-        Annotations within 5 px of their predecessor on the same page share
-        the same row slot (siblings).  A page change or a gap > 5 px increments
-        the row counter. Grouping is driven by anchor Y so repeated labels at
-        distinct anchor positions on one page (e.g. ION373-CS1 'Head
-        Circumference' header at Y=76 + measurement row at Y=147) get
-        distinct row indices and pair with distinct target fields.
-        """
-        # Sort annotations by (page, anchor Y) so row indices follow the
-        # source-PDF ordering of distinct anchor positions, not the visually
-        # drawn annotation box positions — which can be interleaved (e.g. the
-        # domain_label box drawn near the header anchor at Y=76 even though
-        # the SDTM mapping box is drawn lower).
-        order = sorted(range(len(annots)), key=lambda i: (annots[i].page, _row_y(annots[i])))
-        row_for: dict[int, int] = {}
-        row_idx = 0
-        prev_page: int | None = None
-        prev_y: float | None = None
-        for i in order:
-            a = annots[i]
-            y = _row_y(a)
-            if prev_page is not None and (
-                a.page != prev_page or abs(y - prev_y) > 5.0
-            ):
-                row_idx += 1
-            row_for[i] = row_idx
-            prev_page = a.page
-            prev_y = y
-        return [row_for[i] for i in range(len(annots))]
-
-    def _resolve_tgt_cluster_idx(
-        src_ci: int,
-        n_src_clusters: int,
-        n_tgt_clusters: int,
-    ) -> int:
-        """Map a source cluster index (1-based) to a target cluster index (1-based).
-
-        Handles mismatched cluster counts per plan §5:
-        - src=1, tgt>1: all source goes to first target cluster.
-        - src>1, tgt=1: all source clusters collapse onto the lone target cluster.
-        - both>1 unequal: pair by index, clip excess to last target cluster.
-        """
-        if n_src_clusters == 1 or n_tgt_clusters == 1:
-            return min(src_ci, n_tgt_clusters)
-        # Both > 1: pair by index, clip excess source to last target cluster.
-        return min(src_ci, n_tgt_clusters)
-
-    # Pair Nth source row -> Nth target field.
-    # When annotations span a single source page the original "extras pin to last field"
-    # behavior is preserved.  When annotations span multiple source pages they are first
-    # bucketed by (cluster_idx, page_in_cluster_idx) so that source visit cluster N is
-    # always paired against target visit cluster N.
-    for (norm_form, norm_label), sorted_annots in annot_groups.items():
-        sorted_fields = field_groups.get((norm_form, norm_label))
-        if not sorted_fields:
+    for key, sorted_annots in annot_groups.items():
+        if not (sorted_fields := field_groups.get(key)):
+            continue
+        norm_form = key[0]
+        form_s, form_t = s_cls.get(norm_form, []), t_cls.get(norm_form, [])
+        sl, tl, n_tgt = s_lk.get(norm_form, {}), t_lk.get(norm_form, {}), (len(form_t) if form_t else 1)
+        src_pages = {a.page for a in sorted_annots}
+        if len(src_pages) == 1:
+            sp = next(iter(src_pages))
+            sci, spi = sl.get(sp, (1, 0)) if form_s else (1, 1)
+            tci = min(sci, n_tgt)
+            tpgs = form_t[tci - 1] if form_t and 1 <= tci <= len(form_t) else []
+            spgs = form_s[sci - 1] if form_s and 1 <= sci <= len(form_s) else []
+            c_fields = ([f for f in sorted_fields if f.page in set(tpgs)] or sorted_fields) if tpgs else sorted_fields
+            tpi_pg = tpgs[spi - 1] if tpgs and len(spgs) == len(tpgs) and 1 <= spi <= len(tpgs) else sp
+            pg_fields = [f for f in c_fields if f.page == tpi_pg]
+            if len(pg_fields) >= len(sorted_annots):
+                ay = _row_y(sorted_annots[0])
+                c_fields = sorted(pg_fields, key=(lambda f: abs(f.rect[1] - ay)) if len(sorted_annots) == 1 else (lambda f: f.rect[1]))
+            _assign(sorted_annots, c_fields)
             continue
 
-        src_pages = {a.page for a in sorted_annots}
-
-        if len(src_pages) == 1:
-            # ── Single-page: restrict candidate fields to the same visit cluster ──
-            # Without this restriction a label that exists in multiple target visit
-            # clusters always resolves to the first occurrence in document order
-            # (cluster 1), even when the annotation belongs to a later source visit.
-            form_src_clusters = _src_clusters.get(norm_form, [])
-            form_tgt_clusters = _tgt_clusters.get(norm_form, [])
-            src_pg = next(iter(src_pages))
-            n_src = len(form_src_clusters) if form_src_clusters else 1
-            n_tgt = len(form_tgt_clusters) if form_tgt_clusters else 1
-            src_ci = _cluster_rank(src_pg, form_src_clusters)[0] if form_src_clusters else 1
-            tgt_ci = (
-                min(src_ci, n_tgt)
-                if (n_src == 1 or n_tgt == 1)
-                else min(src_ci, n_tgt)
-            )
-            if form_tgt_clusters and 1 <= tgt_ci <= len(form_tgt_clusters):
-                cluster_pages = set(form_tgt_clusters[tgt_ci - 1])
-                cluster_fields = [f for f in sorted_fields if f.page in cluster_pages]
-                candidate_fields = cluster_fields or sorted_fields
-            else:
-                candidate_fields = sorted_fields
-            # Within the cluster, prefer fields on the page that corresponds to the
-            # source annotation's cluster-relative position.
-            # When src and tgt clusters have equal page counts, use cluster-pos mapping:
-            #   src p.31 in [29-32] (pos 3) → tgt [30-33][2] = p.32 (not raw p.31).
-            # When counts differ, fall back to raw page-number equality so the existing
-            # "same-page fields win" behaviour is preserved for mismatched clusters.
-            anchor_y = _row_y(sorted_annots[0]) if sorted_annots else None
-            tgt_cluster_pages = (
-                form_tgt_clusters[tgt_ci - 1]
-                if form_tgt_clusters and 1 <= tgt_ci <= len(form_tgt_clusters)
-                else []
-            )
-            src_cluster_pages = (
-                form_src_clusters[src_ci - 1]
-                if form_src_clusters and 1 <= src_ci <= len(form_src_clusters)
-                else []
-            )
-            if tgt_cluster_pages and src_cluster_pages and len(src_cluster_pages) == len(tgt_cluster_pages):
-                src_pi = _cluster_rank(src_pg, form_src_clusters)[1] if form_src_clusters else 1
-                # src_pi == 0 means src_pg not in any cluster (cluster override removed it).
-                # The 1 <= src_pi guard falls through to src_pg, preserving old behaviour.
-                tgt_pi_page = (
-                    tgt_cluster_pages[src_pi - 1]
-                    if 1 <= src_pi <= len(tgt_cluster_pages)
-                    else src_pg
-                )
-            else:
-                tgt_pi_page = src_pg
-            page_fields = [f for f in candidate_fields if f.page == tgt_pi_page]
-            if page_fields and len(page_fields) >= len(sorted_annots):
-                # Enough page-filtered fields for all annotations. Reorder them.
-                if len(sorted_annots) == 1:
-                    # Single annotation: proximity sort to its anchor Y (existing behaviour).
-                    candidate_fields = sorted(
-                        page_fields, key=lambda f: abs(f.rect[1] - (anchor_y or 0))
-                    )
-                else:
-                    # Multiple annotations: sort by field Y (document order) so ridx N → field[N].
-                    # Proximity-to-a-single-anchor-Y biases all rows toward the same top field.
-                    candidate_fields = sorted(page_fields, key=lambda f: f.rect[1])
-            annot_row = _assign_row_indices(sorted_annots)
-            n_distinct_rows = (max(annot_row) + 1) if annot_row else 0
-            _cand_pages = {f.page for f in candidate_fields}
-            if (
-                len(candidate_fields) > n_distinct_rows > 1
-                and len(_cand_pages) == 1
-            ):
-                # More candidate fields than distinct anchor-Y rows, all on one
-                # target page: use proximity so row K maps to the nearest field,
-                # not always field[0].  Guards:
-                #  - n_distinct_rows > 1: siblings sharing one anchor Y all
-                #    belong to the same field (ridx=0 for all) — old path correct.
-                #  - len(_cand_pages)==1: cross-page Y values are not comparable.
-                _prox_assign(sorted_annots, candidate_fields, results,
-                             unmatched_annot_ids, _emit_match, _row_y)
-            else:
-                for annot, ridx in zip(sorted_annots, annot_row):
-                    field = candidate_fields[min(ridx, len(candidate_fields) - 1)]
-                    results.append(_emit_match(annot, field))
-                    unmatched_annot_ids.discard(annot.id)
-        else:
-            # ── Multi-page: bucket by (cluster_idx, page_in_cluster_idx) ──
-            form_src_clusters = _src_clusters.get(norm_form, [])
-            form_tgt_clusters = _tgt_clusters.get(norm_form, [])
-
-            n_src = len(form_src_clusters) if form_src_clusters else 1
-            n_tgt = len(form_tgt_clusters) if form_tgt_clusters else 1
-
-            annots_by_crank: dict[tuple[int, int], list[AnnotationRecord]] = defaultdict(list)
-            for a in sorted_annots:
-                crank = _cluster_rank(a.page, form_src_clusters) if form_src_clusters else (1, 0)
-                annots_by_crank[crank].append(a)
-
-            fields_by_crank: dict[tuple[int, int], list[FieldRecord]] = defaultdict(list)
-            for f in sorted_fields:
-                crank = _cluster_rank(f.page, form_tgt_clusters) if form_tgt_clusters else (1, 0)
-                fields_by_crank[crank].append(f)
-
-            # Pre-compute per-cluster label-rank maps for the label-rank fallback.
-            # For each cluster pair (src_ci → tgt_ci), rank pages that carry this label
-            # within that cluster. label-rank-K in src → label-rank-K in tgt.
-            src_cluster_label_ranks: dict[int, dict[int, int]] = {}  # src_ci → {page: label_rank}
-            tgt_cluster_label_ranks: dict[int, dict[int, int]] = {}  # tgt_ci → {page: label_rank}
-            tgt_fields_by_cluster_lrank: dict[int, dict[int, list[FieldRecord]]] = {}  # tgt_ci → {lrank: fields}
-
-            for a in sorted_annots:
-                ci = _cluster_rank(a.page, form_src_clusters)[0] if form_src_clusters else 1
-                src_cluster_label_ranks.setdefault(ci, {})
-            for f in sorted_fields:
-                ci = _cluster_rank(f.page, form_tgt_clusters)[0] if form_tgt_clusters else 1
-                tgt_cluster_label_ranks.setdefault(ci, {})
-
-            for src_ci_key in src_cluster_label_ranks:
-                pages_in_src_ci = sorted({
-                    a.page for a in sorted_annots
-                    if (_cluster_rank(a.page, form_src_clusters)[0] if form_src_clusters else 1) == src_ci_key
-                })
-                src_cluster_label_ranks[src_ci_key] = {pg: i + 1 for i, pg in enumerate(pages_in_src_ci)}
-
-            for tgt_ci_key in tgt_cluster_label_ranks:
-                pages_in_tgt_ci = sorted({
-                    f.page for f in sorted_fields
-                    if (_cluster_rank(f.page, form_tgt_clusters)[0] if form_tgt_clusters else 1) == tgt_ci_key
-                })
-                tgt_cluster_label_ranks[tgt_ci_key] = {pg: i + 1 for i, pg in enumerate(pages_in_tgt_ci)}
-                lrank_map: dict[int, list[FieldRecord]] = defaultdict(list)
-                for f in sorted_fields:
-                    fci = _cluster_rank(f.page, form_tgt_clusters)[0] if form_tgt_clusters else 1
-                    if fci == tgt_ci_key:
-                        lr = tgt_cluster_label_ranks[tgt_ci_key].get(f.page)
-                        if lr is not None:
-                            lrank_map[lr].append(f)
-                tgt_fields_by_cluster_lrank[tgt_ci_key] = dict(lrank_map)
-
-            def _ordered_pi_candidates(p_idx: int, n_pages: int) -> list[int]:
-                """1-based page_in_cluster indices in nearest-first order."""
-                candidates: list[int] = []
-                lo, hi = p_idx, p_idx
-                while lo >= 1 or hi <= n_pages:
-                    if lo >= 1:
-                        candidates.append(lo)
-                    if hi != lo and hi <= n_pages:
-                        candidates.append(hi)
-                    lo -= 1
-                    hi += 1
-                return candidates
-
-            # Track which tgt crank positions have already been claimed within this
-            # (norm_form, norm_label) group so we never double-assign.
-            consumed_tgt_cranks: set[tuple[int, int]] = set()
-
-            for (src_ci, src_pi), crank_annots in sorted(annots_by_crank.items()):
-                tgt_ci = _resolve_tgt_cluster_idx(src_ci, n_src, n_tgt)
-                tgt_cluster_pages = (
-                    form_tgt_clusters[tgt_ci - 1]
-                    if form_tgt_clusters and tgt_ci >= 1 and tgt_ci <= len(form_tgt_clusters)
-                    else []
-                )
-                n_tgt_cluster_pages = len(tgt_cluster_pages)
-
-                rank_fields: list[FieldRecord] | None = None
-
-                # 1. Exact + nearest-page within cluster (tracks consumed positions to
-                #    prevent double-assignment when label counts differ between src and tgt).
-                for candidate_pi in _ordered_pi_candidates(src_pi, n_tgt_cluster_pages):
-                    tgt_crank = (tgt_ci, candidate_pi)
-                    if tgt_crank in consumed_tgt_cranks:
-                        continue
-                    bucket = fields_by_crank.get(tgt_crank)
-                    if bucket:
-                        rank_fields = bucket
-                        consumed_tgt_cranks.add(tgt_crank)
+        a_cr, f_cr = defaultdict(list), defaultdict(list)
+        s_ci_pgs, t_ci_fs = defaultdict(set), defaultdict(lambda: defaultdict(list))
+        for a in sorted_annots:
+            cr = sl.get(a.page, (0, 0)) if form_s else (1, 0)
+            a_cr[cr].append(a)
+            s_ci_pgs[cr[0]].add(a.page)
+        for f in sorted_fields:
+            cr = tl.get(f.page, (0, 0)) if form_t else (1, 0)
+            f_cr[cr].append(f)
+            t_ci_fs[cr[0]][f.page].append(f)
+        s_lr = {ci: {pg: i + 1 for i, pg in enumerate(sorted(pgs))} for ci, pgs in s_ci_pgs.items()}
+        t_lr = {ci: {i + 1: by_pg[pg] for i, pg in enumerate(sorted(by_pg))} for ci, by_pg in t_ci_fs.items()}
+        consumed: set[tuple[int, int]] = set()
+        for (sci, spi), c_annots in sorted(a_cr.items()):
+            tci = min(sci, n_tgt)
+            n_tpg = len(form_t[tci - 1]) if form_t and 1 <= tci <= len(form_t) else 0
+            r_fields, lo, hi = None, spi, spi
+            while (lo >= 1 or hi <= n_tpg) and r_fields is None:
+                for cpi in (([lo] if lo >= 1 else []) + ([hi] if hi != lo and hi <= n_tpg else [])):
+                    if (tci, cpi) not in consumed and (bucket := f_cr.get((tci, cpi))):
+                        r_fields = bucket
+                        consumed.add((tci, cpi))
                         break
-
-                if not rank_fields:
-                    # 2. Per-cluster label-rank fallback: used when the label exists in the
-                    #    target cluster at a page position that cannot be reached by nearest-page
-                    #    walking (e.g. source 6 pages, target 18 pages — same label on p3/p4 of
-                    #    source must map to p103/p112 of target by label-rank, not by page-index).
-                    src_pg = crank_annots[0].page
-                    lrank = (src_cluster_label_ranks.get(src_ci) or {}).get(src_pg)
-                    if lrank is not None and tgt_ci in tgt_fields_by_cluster_lrank:
-                        rank_fields = tgt_fields_by_cluster_lrank[tgt_ci].get(lrank)
-
-                if not rank_fields:
-                    # Genuinely unmatched; fall through to later passes.
-                    continue
-
-                # Row-index pre-pass within this bucket. Row indices are now
-                # driven by anchor_rect Y (see _assign_row_indices), so repeated
-                # labels at distinct anchor positions on the same page get
-                # distinct rows and pair with distinct target fields — fixing
-                # ION373-CS1 p.164 where domain_label + VSCAT shared anchor
-                # Y=76 (now row 0 → header field) while VSORRES at anchor
-                # Y=147 (row 1 → measurement field).
-                annot_row = _assign_row_indices(crank_annots)
-                n_distinct_rows = (max(annot_row) + 1) if annot_row else 0
-                _rf_pages = {f.page for f in rank_fields}
-                if (
-                    len(rank_fields) > n_distinct_rows > 1
-                    and len(_rf_pages) == 1
-                ):
-                    _prox_assign(crank_annots, rank_fields, results,
-                                 unmatched_annot_ids, _emit_match, _row_y)
-                else:
-                    for annot, ridx in zip(crank_annots, annot_row):
-                        field = rank_fields[min(ridx, len(rank_fields) - 1)]
-                        results.append(_emit_match(annot, field))
-                        unmatched_annot_ids.discard(annot.id)
-
+                lo -= 1
+                hi += 1
+            if r_fields is None and (lr := s_lr.get(sci, {}).get(c_annots[0].page)) is not None:
+                r_fields = t_lr.get(tci, {}).get(lr)
+            if r_fields:
+                _assign(c_annots, r_fields)
     return results
 
 
 def _fuzzy_same_form_pass(
-    annotations: list[AnnotationRecord],
-    fields: list[FieldRecord],
-    unmatched_annot_ids: set[str],
-    threshold_pct: float,
-    visit_boost: float,
-    src_rank_map: dict,
-    tgt_rank_map: dict,
-    src_clusters: dict[str, list[list[int]]] | None = None,
-    tgt_clusters: dict[str, list[list[int]]] | None = None,
+    annotations: list[AnnotationRecord], fields: list[FieldRecord], unmatched_annot_ids: set[str],
+    threshold_pct: float, visit_boost: float, src_rank_map: dict, tgt_rank_map: dict,
+    src_clusters: dict[str, list[list[int]]] | None = None, tgt_clusters: dict[str, list[list[int]]] | None = None,
+    _peer_index: dict[tuple[int, str], list[FieldRecord]] | None = None,
 ) -> list[MatchRecord]:
-    """Pass 2: bipartite fuzzy match within the same form_name and page rank.
-
-    Groups by (norm_form_name, cluster_idx, page_in_cluster_idx) when cluster maps
-    are provided so annotations from visit-cluster N of a form only compete against
-    fields from the corresponding visit-cluster. Falls back to (form, page_rank) when
-    cluster maps are absent. Annotations whose src_rank has no matching tgt bucket
-    fall through to Pass 3.
-    """
-    eligible_annots = [
-        a for a in annotations
-        if a.id in unmatched_annot_ids and a.anchor_text.strip() != ""
-    ]
+    """Pass 2: bipartite fuzzy match within the same form and visit-cluster (or page rank)."""
+    eligible = [a for a in annotations if a.id in unmatched_annot_ids and a.anchor_text.strip()]
+    if not eligible:
+        return []
+    use_cls = bool(src_clusters and tgt_clusters)
+    s_lk, t_lk = (_build_cluster_rank_lookup(src_clusters), _build_cluster_rank_lookup(tgt_clusters)) if use_cls else ({}, {})
+    a_bk, f_bk = defaultdict(list), defaultdict(list)
+    for a in eligible:
+        fm = _norm(a.form_name)
+        idx = (s_lk.get(fm, {}).get(a.page, (0, 0))[0] if src_clusters.get(fm) else 1) if use_cls else src_rank_map.get(fm, {}).get(a.page, 0)
+        a_bk[(fm, idx)].append(a)
+    for f in fields:
+        if f.field_type != "checkbox":
+            fm = _norm(f.form_name)
+            idx = (t_lk.get(fm, {}).get(f.page, (0, 0))[0] if tgt_clusters.get(fm) else 0) if use_cls else tgt_rank_map.get(fm, {}).get(f.page, 0)
+            f_bk[(fm, idx)].append(f)
     results: list[MatchRecord] = []
-
-    _src_clusters = src_clusters or {}
-    _tgt_clusters = tgt_clusters or {}
-
-    if _src_clusters and _tgt_clusters:
-        # Cluster-aware grouping: group by (norm_form, tgt_ci) so all annotations
-        # from source cluster src_ci compete together against all fields in the
-        # corresponding target cluster tgt_ci. Bipartite assignment handles optimal
-        # pairing within the cluster without double-assignment.
-        def _src_ci(a: AnnotationRecord) -> int:
-            form_clusters = _src_clusters.get(_norm(a.form_name), [])
-            return _cluster_rank(a.page, form_clusters)[0] if form_clusters else 1
-
-        def _resolve_tgt_ci_fuzzy(src_ci: int, form: str) -> int:
-            n_src = len(_src_clusters.get(form, []))
-            n_tgt = len(_tgt_clusters.get(form, []))
-            if not n_src or not n_tgt:
-                return src_ci
-            if n_src == 1 or n_tgt == 1:
-                return min(src_ci, max(n_tgt, 1))
-            return min(src_ci, n_tgt)
-
-        group_keys: set[tuple[str, int]] = set()
-        for a in eligible_annots:
-            form = _norm(a.form_name)
-            group_keys.add((form, _src_ci(a)))
-
-        for (form, src_ci) in group_keys:
-            grp_annots = [
-                a for a in eligible_annots
-                if _norm(a.form_name) == form and _src_ci(a) == src_ci
-            ]
-
-            tgt_ci = _resolve_tgt_ci_fuzzy(src_ci, form)
-            form_tgt_clusters = _tgt_clusters.get(form, [])
-            tgt_cluster_pages = (
-                set(form_tgt_clusters[tgt_ci - 1])
-                if form_tgt_clusters and tgt_ci >= 1 and tgt_ci <= len(form_tgt_clusters)
-                else None
-            )
-
-            grp_fields = [
-                f for f in fields
-                if _norm(f.form_name) == form
-                and f.field_type != "checkbox"
-                and (
-                    tgt_cluster_pages is None
-                    or f.page in tgt_cluster_pages
-                )
-            ]
-
-            if not grp_annots or not grp_fields:
-                continue
-
-            def _score(a: AnnotationRecord, f: FieldRecord, _b: float = visit_boost) -> float:
-                return _adjusted_score(a, f, _b)
-
-            pairs = _bipartite_assign(grp_annots, grp_fields, _score, threshold_pct)
-            for ai, fi, score in pairs:
-                annot, field = grp_annots[ai], grp_fields[fi]
-                annot_rect = list(annot.rect)
-                raw_rect = (
-                    _apply_anchor_offset(annot_rect, annot.anchor_rect, list(field.rect))
-                    if annot.anchor_rect
-                    else list(field.rect)
-                )
-                final_rect, placement_adjusted = _apply_placement_guard(raw_rect, field, fields, annot_rect=annot_rect)
-                placement_adjusted = placement_adjusted or _check_dim_guard(final_rect, annot_rect)
-                results.append(MatchRecord(
-                    annotation_id=annot.id,
-                    field_id=field.id,
-                    match_type="fuzzy",
-                    confidence=min(score / 100.0, 1.0),
-                    target_rect=final_rect,
-                    target_page=field.page,
-                    placement_adjusted=placement_adjusted,
-                    status="re-pairing",
-                ))
-                unmatched_annot_ids.discard(annot.id)
-    else:
-        # Legacy path: group by (norm_form_name, page_rank)
-        form_rank_keys = {
-            (_norm(a.form_name), src_rank_map.get(_norm(a.form_name), {}).get(a.page, 0))
-            for a in eligible_annots
-        }
-
-        for (form, src_rank) in form_rank_keys:
-            grp_annots = [
-                a for a in eligible_annots
-                if _norm(a.form_name) == form
-                and src_rank_map.get(_norm(a.form_name), {}).get(a.page, 0) == src_rank
-            ]
-            grp_fields = [
-                f for f in fields
-                if _norm(f.form_name) == form
-                and f.field_type != "checkbox"
-                and tgt_rank_map.get(_norm(f.form_name), {}).get(f.page, 0) == src_rank
-            ]
-
-            def _score(a: AnnotationRecord, f: FieldRecord, _b: float = visit_boost) -> float:
-                return _adjusted_score(a, f, _b)
-
-            pairs = _bipartite_assign(grp_annots, grp_fields, _score, threshold_pct)
-            for ai, fi, score in pairs:
-                annot, field = grp_annots[ai], grp_fields[fi]
-                annot_rect = list(annot.rect)
-                raw_rect = (
-                    _apply_anchor_offset(annot_rect, annot.anchor_rect, list(field.rect))
-                    if annot.anchor_rect
-                    else list(field.rect)
-                )
-                final_rect, placement_adjusted = _apply_placement_guard(raw_rect, field, fields, annot_rect=annot_rect)
-                placement_adjusted = placement_adjusted or _check_dim_guard(final_rect, annot_rect)
-                results.append(MatchRecord(
-                    annotation_id=annot.id,
-                    field_id=field.id,
-                    match_type="fuzzy",
-                    confidence=min(score / 100.0, 1.0),
-                    target_rect=final_rect,
-                    target_page=field.page,
-                    placement_adjusted=placement_adjusted,
-                    status="re-pairing",
-                ))
-                unmatched_annot_ids.discard(annot.id)
-
+    for (fm, kidx), grp_a in a_bk.items():
+        if use_cls:
+            ns, nt = len(src_clusters.get(fm, [])), len(tgt_clusters.get(fm, []))
+            grp_f = f_bk.get((fm, min(kidx, max(nt, 1)) if (ns and nt) else kidx)) if tgt_clusters.get(fm) else f_bk.get((fm, 0))
+        else:
+            grp_f = f_bk.get((fm, kidx))
+        if not grp_f:
+            continue
+        for ai, fi, sc in _bipartite_fuzzy_assign(grp_a, grp_f, visit_boost, threshold_pct):
+            results.append(_emit_field_match(grp_a[ai], grp_f[fi], "fuzzy", min(sc / 100.0, 1.0), "re-pairing", fields, _peer_index))
+            unmatched_annot_ids.discard(grp_a[ai].id)
     return results
 
 
 def _fuzzy_cross_form_pass(
-    annotations: list[AnnotationRecord],
-    fields: list[FieldRecord],
-    unmatched_annot_ids: set[str],
-    threshold_pct: float,
-    visit_boost: float,
+    annotations: list[AnnotationRecord], fields: list[FieldRecord], unmatched_annot_ids: set[str],
+    threshold_pct: float, visit_boost: float, _peer_index: dict[tuple[int, str], list[FieldRecord]] | None = None,
 ) -> list[MatchRecord]:
-    """Pass 3: bipartite fuzzy match across all remaining fields, ignoring form_name."""
-    eligible_annots = [
-        a for a in annotations
-        if a.id in unmatched_annot_ids and a.anchor_text.strip() != ""
-    ]
-    eligible_fields = [f for f in fields if f.field_type != "checkbox"]
-
-    def _score(a: AnnotationRecord, f: FieldRecord, _b: float = visit_boost) -> float:
-        return _adjusted_score(a, f, _b)
-
-    pairs = _bipartite_assign(eligible_annots, eligible_fields, _score, threshold_pct)
-    results: list[MatchRecord] = []
-    for ai, fi, score in pairs:
-        annot, field = eligible_annots[ai], eligible_fields[fi]
-        annot_rect = list(annot.rect)
-        raw_rect = (
-            _apply_anchor_offset(annot_rect, annot.anchor_rect, list(field.rect))
-            if annot.anchor_rect
-            else list(field.rect)
-        )
-        final_rect, placement_adjusted = _apply_placement_guard(raw_rect, field, fields, annot_rect=annot_rect)
-        placement_adjusted = placement_adjusted or _check_dim_guard(final_rect, annot_rect)
-        results.append(MatchRecord(
-            annotation_id=annot.id,
-            field_id=field.id,
-            match_type="fuzzy",
-            confidence=min(score / 100.0, 1.0),
-            target_rect=final_rect,
-            target_page=field.page,
-            placement_adjusted=placement_adjusted,
-            status="re-pairing",
-        ))
-        unmatched_annot_ids.discard(annot.id)
+    ea = [a for a in annotations if a.id in unmatched_annot_ids and a.anchor_text.strip()]
+    ef = [f for f in fields if f.field_type != "checkbox"]
+    results = []
+    for ai, fi, sc in _bipartite_fuzzy_assign(ea, ef, visit_boost, threshold_pct):
+        results.append(_emit_field_match(ea[ai], ef[fi], "fuzzy", min(sc / 100.0, 1.0), "re-pairing", fields, _peer_index))
+        unmatched_annot_ids.discard(ea[ai].id)
     return results
 
 
 def _position_pass(
-    annotations: list[AnnotationRecord],
-    fields: list[FieldRecord],
-    unmatched_annot_ids: set[str],
-    source_page_dims: dict[int, tuple[float, float]],
-    target_page_dims: dict[int, tuple[float, float]],
-    position_fallback_confidence: float,
+    annotations: list[AnnotationRecord], fields: list[FieldRecord], unmatched_annot_ids: set[str],
+    src_dims_map: dict[int, tuple[float, float]], tgt_dims_map: dict[int, tuple[float, float]], conf: float,
 ) -> list[MatchRecord]:
-    """Pass 4: position-based placement. Domain labels use absolute rect."""
-    results: list[MatchRecord] = []
-    form_names_in_fields = {_norm(f.form_name) for f in fields}
-
-    for annot in annotations:
-        if annot.id not in unmatched_annot_ids:
+    form_names = {_norm(f.form_name) for f in fields}
+    results = []
+    for a in annotations:
+        if a.id not in unmatched_annot_ids:
             continue
-
-        if annot.category == "domain_label":
-            tgt_dims = target_page_dims.get(annot.page, (0.0, 0.0))
-            tgt_w, tgt_h = tgt_dims
-            clamped, placement_adjusted = _clamp_to_page(list(annot.rect), tgt_w, tgt_h)
-            results.append(MatchRecord(
-                annotation_id=annot.id,
-                field_id=None,
-                match_type="position_only",
-                confidence=position_fallback_confidence,
-                target_rect=clamped,
-                target_page=annot.page,
-                placement_adjusted=placement_adjusted,
-                status="re-pairing",
-            ))
-            unmatched_annot_ids.discard(annot.id)
-            continue
-
-        if _norm(annot.form_name) in form_names_in_fields:
-            src_dims = source_page_dims.get(annot.page, (595.0, 842.0))
-            tgt_dims = target_page_dims.get(annot.page, src_dims)
-            tgt_w, tgt_h = tgt_dims
-            scaled = _compute_scaled_rect(list(annot.rect), src_dims, tgt_dims)
-            clamped, placement_adjusted = _clamp_to_page(scaled, tgt_w, tgt_h)
-            results.append(MatchRecord(
-                annotation_id=annot.id,
-                field_id=None,
-                match_type="position_only",
-                confidence=position_fallback_confidence,
-                target_rect=clamped,
-                target_page=annot.page,
-                placement_adjusted=placement_adjusted,
-                status="re-pairing",
-            ))
+        if a.category == "domain_label":
+            tw, th = tgt_dims_map.get(a.page, (0.0, 0.0))
+            rect, adj = _clamp_to_page(list(a.rect), tw, th)
+            mtype, c, tpg = "position_only", conf, a.page
+        elif _norm(a.form_name) in form_names:
+            sd = src_dims_map.get(a.page, (595.0, 842.0))
+            td = tgt_dims_map.get(a.page, sd)
+            rect, adj = _clamp_to_page(_compute_scaled_rect(list(a.rect), sd, td), td[0], td[1])
+            mtype, c, tpg = "position_only", conf, a.page
         else:
-            results.append(MatchRecord(
-                annotation_id=annot.id,
-                field_id=None,
-                match_type="unmatched",
-                confidence=0.0,
-                target_rect=list(annot.rect),
-                target_page=0,
-                status="re-pairing",
-            ))
-        unmatched_annot_ids.discard(annot.id)
-
+            rect, adj, mtype, c, tpg = list(a.rect), False, "unmatched", 0.0, 0
+        results.append(MatchRecord(annotation_id=a.id, field_id=None, match_type=mtype, confidence=c, target_rect=rect, target_page=tpg, placement_adjusted=adj, status="re-pairing"))
+        unmatched_annot_ids.discard(a.id)
     return results
 
 
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
+def _pages_to_rank_and_clusters(form_pages: dict[str, list[int]]) -> tuple[dict[str, dict[int, int]], dict[str, list[list[int]]]]:
+    rank_map = {nf: {pg: i + 1 for i, pg in enumerate(pgs)} for nf, pgs in form_pages.items()}
+    clusters_map: dict[str, list[list[int]]] = {}
+    for nf, pgs in form_pages.items():
+        cls: list[list[int]] = []
+        for pg in pgs:
+            if cls and pg == cls[-1][-1] + 1:
+                cls[-1].append(pg)
+            else:
+                cls.append([pg])
+        clusters_map[nf] = cls
+    return rank_map, clusters_map
+
 
 def match_annotations(
-    annotations: list[AnnotationRecord],
-    fields: list[FieldRecord],
-    profile: Profile,
-    source_page_dims: dict[int, tuple[float, float]],
-    target_page_dims: dict[int, tuple[float, float]],
-    source_form_clusters: dict[str, list[list[int]]] | None = None,
-    target_form_clusters: dict[str, list[list[int]]] | None = None,
+    annotations: list[AnnotationRecord], fields: list[FieldRecord], profile: Profile,
+    source_page_dims: dict[int, tuple[float, float]], target_page_dims: dict[int, tuple[float, float]],
+    source_form_clusters: dict[str, list[list[int]]] | None = None, target_form_clusters: dict[str, list[list[int]]] | None = None,
 ) -> list[MatchRecord]:
-    """Match source annotations to target fields via 4 cascading passes.
-
-    Returns a list of MatchRecord sorted by original annotation order.
-
-    source_form_clusters / target_form_clusters override the default
-    contiguity-derived visit clustering. Pass TOC-derived clusters (via
-    pdf_utils.build_form_clusters_from_toc) when the form's pages are
-    contiguous in the PDF but represent multiple visits (only the bookmark
-    boundary distinguishes them). Restricted to forms present in records.
-    """
+    """Match source annotations to target fields via 4 cascading passes."""
     if not annotations:
         return []
-
-    config = profile.matching_config
-    visit_boost = config.visit_boost
-    unmatched_annot_ids: set[str] = {a.id for a in annotations}
-    results: list[MatchRecord] = []
-
-    src_rank_map = _build_page_rank_map(annotations, lambda r: _norm(r.form_name))
-    tgt_rank_map = _build_page_rank_map(fields, lambda r: _norm(r.form_name))
-    src_clusters = _merge_form_clusters(
-        _build_form_clusters(annotations, lambda r: _norm(r.form_name)),
-        source_form_clusters,
+    cfg, unmatched, peer_idx = profile.matching_config, {a.id for a in annotations}, _build_peer_index(fields)
+    s_rank, s_raw_cls = _pages_to_rank_and_clusters(_group_pages_by_form(annotations, lambda r: _norm(r.form_name)))
+    t_rank, t_raw_cls = _pages_to_rank_and_clusters(_group_pages_by_form(fields, lambda r: _norm(r.form_name)))
+    s_cls = _merge_form_clusters(s_raw_cls, source_form_clusters)
+    t_cls = _merge_form_clusters(t_raw_cls, target_form_clusters)
+    results = (
+        _exact_pass(annotations, fields, unmatched, cfg.exact_threshold, s_cls, t_cls, peer_idx)
+        + _fuzzy_same_form_pass(annotations, fields, unmatched, cfg.fuzzy_same_form_threshold * 100, cfg.visit_boost, s_rank, t_rank, s_cls, t_cls, peer_idx)
+        + _fuzzy_cross_form_pass(annotations, fields, unmatched, cfg.fuzzy_cross_form_threshold * 100, cfg.visit_boost, peer_idx)
+        + _position_pass(annotations, fields, unmatched, source_page_dims, target_page_dims, cfg.position_fallback_confidence)
     )
-    tgt_clusters = _merge_form_clusters(
-        _build_form_clusters(fields, lambda r: _norm(r.form_name)),
-        target_form_clusters,
-    )
-
-    results += _exact_pass(
-        annotations, fields, unmatched_annot_ids, config.exact_threshold,
-        src_clusters=src_clusters, tgt_clusters=tgt_clusters,
-    )
-    results += _fuzzy_same_form_pass(
-        annotations, fields, unmatched_annot_ids,
-        config.fuzzy_same_form_threshold * 100, visit_boost,
-        src_rank_map, tgt_rank_map,
-        src_clusters=src_clusters, tgt_clusters=tgt_clusters,
-    )
-    results += _fuzzy_cross_form_pass(
-        annotations, fields, unmatched_annot_ids,
-        config.fuzzy_cross_form_threshold * 100, visit_boost,
-    )
-    results += _position_pass(
-        annotations, fields, unmatched_annot_ids,
-        source_page_dims, target_page_dims, config.position_fallback_confidence,
-    )
-
-    annot_order = {a.id: i for i, a in enumerate(annotations)}
-    results.sort(key=lambda r: annot_order.get(r.annotation_id, 0))
-    return results
+    order = {a.id: i for i, a in enumerate(annotations)}
+    return sorted(results, key=lambda r: order.get(r.annotation_id, 0))
 
 
-def apply_manual_match(
-    matches: list[MatchRecord],
-    annotation_id: str,
-    field_id: str,
-    target_rect: list[float],
-    target_page: int,
-) -> list[MatchRecord]:
-    """Return a new list with the specified annotation updated to a manual match.
-
-    Raises ValueError if annotation_id is not found in matches.
-    """
-    idx = next(
-        (i for i, m in enumerate(matches) if m.annotation_id == annotation_id),
-        None,
-    )
+def apply_manual_match(matches: list[MatchRecord], annotation_id: str, field_id: str, target_rect: list[float], target_page: int) -> list[MatchRecord]:
+    idx = next((i for i, m in enumerate(matches) if m.annotation_id == annotation_id), None)
     if idx is None:
         raise ValueError(f"annotation_id '{annotation_id}' not found in matches")
     updated = list(matches)
-    updated[idx] = matches[idx].model_copy(
-        update={
-            "field_id": field_id,
-            "match_type": "manual",
-            "target_rect": target_rect,
-            "target_page": target_page,
-            "status": "approved",
-            "placement_adjusted": False,
-        }
-    )
+    updated[idx] = matches[idx].model_copy(update={"field_id": field_id, "match_type": "manual", "target_rect": target_rect, "target_page": target_page, "status": "approved", "placement_adjusted": False})
     return updated
 
 
 def batch_approve_exact(matches: list[MatchRecord]) -> list[MatchRecord]:
-    """Return a new list with all 'exact' matches set to status='approved'."""
-    return [
-        m.model_copy(update={"status": "approved"}) if m.match_type == "exact" else m
-        for m in matches
-    ]
+    return [m.model_copy(update={"status": "approved"}) if m.match_type == "exact" else m for m in matches]
 
 
-def compute_target_rect(
-    annot: AnnotationRecord,
-    field: FieldRecord,
-    all_fields: list[FieldRecord],
-) -> list[float]:
-    """Compute and guard-apply the target_rect for a manual re-pair.
-
-    Replicates the same logic used by fuzzy passes:
-    - If annot has anchor_rect: apply anchor offset onto field.rect
-    - Otherwise: use field.rect directly
-    - Always apply OOB guard + page clamp via _apply_placement_guard
-
-    Returns the final [x0, y0, x1, y1] rect.
-    """
-    raw_rect = (
-        _apply_anchor_offset(list(annot.rect), annot.anchor_rect, list(field.rect))
-        if annot.anchor_rect
-        else list(field.rect)
-    )
-    final_rect, _ = _apply_placement_guard(raw_rect, field, all_fields)
-    return final_rect
-
-
-# ---------------------------------------------------------------------------
-# Arrow/line connector resolution (Arrow/Line Connector Migration feature)
-# ---------------------------------------------------------------------------
-# Additive — nothing above this point changes. Runs at Phase 4 (Generate)
-# time against the *final* approved MatchRecord list, not at Phase 3 (plan
-# D2): arrows have no review UI, so nothing is lost by deferring resolution,
-# and doing so at Generate time kills the staleness class where Phase 3 CSV
-# import / batch approve / manual re-pair would otherwise mutate matches
-# without re-resolving arrows against them.
-
-_ARROW_HEAD_SEARCH_INFLATE_PT = 30.0
-
-
-_ARROW_SKIP_DUPLICATE_PARENT_ANNOTATION_ID = "duplicate_parent_annotation_id"
-
-
-# Candidate C (transformed_proximity) acceptance guards — AHR-2 locked. ALL
-# four must hold or C defers to the guarded fuzzy_on_page (B) pass. The seeds
-# below are AHR-1's starting points; AHR-4 tunes/validates them on a diverse
-# sample — this path must NOT be called "high precision" until then. Kept as
-# module constants (mirroring _ARROW_HEAD_SEARCH_INFLATE_PT), not profile
-# fields: AHR-4's tunable knobs are the three OQ1 profile values, not these.
-_ARROW_TRANSFORM_RADIUS_PT = 60.0        # max mapped-point -> candidate-center distance
-_ARROW_TRANSFORM_TEXT_THRESHOLD = 60.0   # min token_sort_ratio(head_text, candidate) (0-100)
-_ARROW_TRANSFORM_MARGIN_PT = 6.0         # min (runner_up_dist - winner_dist); must exceed the
-                                         # <=5pt near-tie band that hit 28% of AHR-1's C hits
-_ARROW_TRANSFORM_SCALE_TOLERANCE = 0.05  # max |target/source rect scale - 1.0| before deferring
-
-# Guarded fuzzy_on_page (B) proximity tiebreak: rapidfuzz score points within
-# which two blocks count as "tied" and are broken by distance to the parent's
-# placed target_rect (never regress to A's no-tiebreak failure mode).
-_ARROW_FUZZY_TIE_EPSILON = 1.0
-
-# Residual QC reason (plan D8): a resolvable parent and non-empty head_text
-# that landed outside C's radius/guard AND B's fuzzy threshold — a
-# distinguishing unresolved cause rather than the generic head_unresolved.
-_ARROW_SKIP_NO_HEAD_MATCH = "head_outside_radius_and_fuzzy"
+def compute_target_rect(annot: AnnotationRecord, field: FieldRecord, all_fields: list[FieldRecord]) -> list[float]:
+    raw = _apply_anchor_offset(list(annot.rect), annot.anchor_rect, list(field.rect)) if annot.anchor_rect else list(field.rect)
+    return _apply_placement_guard(raw, field, all_fields)[0]
 
 
 def _rect_center(rect) -> tuple[float, float]:
@@ -1178,392 +480,136 @@ def _rects_overlap(a, b) -> bool:
     return not (a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
 
 
-def _transform_head_point(
-    head_vertex: tuple[float, float],
-    source_rect: list[float],
-    target_rect: list[float],
-) -> tuple[float, float]:
-    """Map head_vertex from the parent's source-rect top-left into its placed
-    target-rect top-left (pure translation — the codebase's _apply_anchor_offset
-    idiom). D1: only this transformed point is ever compared to target rects."""
-    dx = head_vertex[0] - source_rect[0]
-    dy = head_vertex[1] - source_rect[1]
-    return (target_rect[0] + dx, target_rect[1] + dy)
-
-
-def _rect_scale_mismatch(
-    source_rect: list[float], target_rect: list[float], tolerance: float
-) -> bool:
-    """True if the parent's source->target placement implies a width/height
-    scale beyond tolerance, making C's translation-only transform untrustworthy.
-
-    A degenerate or inverted source rect (zero/negative width or height) makes
-    the scale ratio uncomputable — treated as a mismatch (defer to B) rather
-    than silently trusting the transform on an unverifiable rect."""
-    sw = source_rect[2] - source_rect[0]
-    sh = source_rect[3] - source_rect[1]
+def _rect_scale_mismatch(source_rect: list[float], target_rect: list[float], tolerance: float) -> bool:
+    sw, sh = source_rect[2] - source_rect[0], source_rect[3] - source_rect[1]
     if sw <= 0 or sh <= 0:
         return True
-    tw = target_rect[2] - target_rect[0]
-    th = target_rect[3] - target_rect[1]
-    return abs(tw / sw - 1.0) > tolerance or abs(th / sh - 1.0) > tolerance
+    return abs((target_rect[2] - target_rect[0]) / sw - 1.0) > tolerance or abs((target_rect[3] - target_rect[1]) / sh - 1.0) > tolerance
 
 
 def _resolve_transformed_proximity(
-    arrow: ArrowRecord,
-    parent_match: MatchRecord,
-    parent_annot: AnnotationRecord,
-    page_fields: list[FieldRecord],
-    blocks: list[tuple[float, float, float, float, str]],
-    min_sim: float = _ARROW_TRANSFORM_TEXT_THRESHOLD,
+    arrow: ArrowRecord, parent_match: MatchRecord, parent_annot: AnnotationRecord, page_fields: list[FieldRecord],
+    blocks: list[tuple[float, float, float, float, str]], min_sim: float = _ARROW_TRANSFORM_TEXT_THRESHOLD,
+    _block_scores: list[float] | None = None,
 ) -> ArrowMatch | None:
-    """Candidate C (AHR-2): transformed proximity. Returns a
-    transformed_proximity ArrowMatch iff ALL guards hold (scale, radius,
-    text-compatibility, locality margin), else None → defer to fuzzy_on_page."""
-    source_rect = parent_annot.rect
-    target_rect = parent_match.target_rect
-    if _rect_scale_mismatch(source_rect, target_rect, _ARROW_TRANSFORM_SCALE_TOLERANCE):
+    sr, tr = parent_annot.rect, parent_match.target_rect
+    if _rect_scale_mismatch(sr, tr, _ARROW_TRANSFORM_SCALE_TOLERANCE):
         return None
-
-    mapped = _transform_head_point(arrow.head_vertex, source_rect, target_rect)
-
-    # Candidates (fields + text blocks) compatible with head_text, nearest to
-    # the mapped point first. Text compatibility is filtered BEFORE the margin
-    # guard, and a candidate of the OTHER kind (field vs text block) overlapping
-    # the winner is the same item seen twice — not a competing runner-up. Two
-    # overlapping fields (or two blocks) stay real near-ties.
-    query = arrow.head_text.strip()
-    raw: list[tuple[float, tuple[float, float, float, float], str, bool]] = []
+    mapped, q = (tr[0] + arrow.head_vertex[0] - sr[0], tr[1] + arrow.head_vertex[1] - sr[1]), arrow.head_text.strip()
+    scores = _block_scores if _block_scores is not None else [fuzz.token_sort_ratio(q, b[4].strip()) for b in blocks]
+    raw_cands: list[tuple[float, tuple[float, float, float, float], float, bool]] = []
     for f in page_fields:
-        raw.append((_point_dist(mapped, _rect_center(f.rect)), tuple(f.rect), f.label, True))
-    for b in blocks:
-        rect = (b[0], b[1], b[2], b[3])
-        raw.append((_point_dist(mapped, _rect_center(rect)), rect, b[4], False))
-    candidates = [
-        (d, r, fuzz.token_sort_ratio(query, t.strip()), is_field)
-        for d, r, t, is_field in raw
-    ]
-    # Only in-radius, text-compatible candidates compete. Best text match wins
-    # (stacked options like "Abnormal, CS" / "Abnormal, not CS" are
-    # near-compatible, and the nearest-by-center one can be the wrong row);
-    # distance breaks text-equal ties and drives the margin guard.
-    candidates = sorted(
-        (
-            c for c in candidates
-            if c[2] >= min_sim and c[0] <= _ARROW_TRANSFORM_RADIUS_PT
-        ),
-        key=lambda c: (-c[2], c[0]),
-    )
-    if not candidates:
+        d = _point_dist(mapped, _rect_center(f.rect))
+        if d <= _ARROW_TRANSFORM_RADIUS_PT:
+            sim = fuzz.token_sort_ratio(q, f.label.strip())
+            if sim >= min_sim:
+                raw_cands.append((d, tuple(f.rect), sim, True))
+    for b, s in zip(blocks, scores):
+        if s >= min_sim:
+            d = _point_dist(mapped, _rect_center(b))
+            if d <= _ARROW_TRANSFORM_RADIUS_PT:
+                raw_cands.append((d, (b[0], b[1], b[2], b[3]), s, False))
+    cands = sorted(raw_cands, key=lambda c: (-c[2], c[0]))
+    if not cands:
         return None
-
-    win_dist, win_rect, text_sim, win_is_field = candidates[0]
-    runners = sorted(
-        c[0] for c in candidates[1:]
-        if c[2] == text_sim and not (c[3] != win_is_field and _rects_overlap(win_rect, c[1]))
-    )
-    if runners and runners[0] - win_dist < _ARROW_TRANSFORM_MARGIN_PT:
+    wd, wr, sim, wif = cands[0]
+    runners = sorted(c[0] for c in cands[1:] if c[2] == sim and not (c[3] != wif and _rects_overlap(wr, c[1])))
+    if (runners and runners[0] - wd < _ARROW_TRANSFORM_MARGIN_PT) or any(c[0] < wd and not (c[3] != wif and _rects_overlap(wr, c[1])) for c in cands[1:]):
         return None
-    # Any nearer compatible label (e.g. the target reworded the option here
-    # while another column keeps the exact text) makes the pick ambiguous:
-    # defer to B, whose hits are flagged for review.
-    if any(
-        c[0] < win_dist
-        and not (c[3] != win_is_field and _rects_overlap(win_rect, c[1]))
-        for c in candidates[1:]
-    ):
-        return None
-
-    return ArrowMatch(
-        arrow_id=arrow.arrow_id,
-        target_page=parent_match.target_page,
-        target_field_id=parent_match.field_id,
-        head_target_rect=win_rect,
-        head_match_method="transformed_proximity",
-        head_confidence=text_sim / 100.0,
-    )
+    return ArrowMatch(arrow_id=arrow.arrow_id, target_page=parent_match.target_page, target_field_id=parent_match.field_id, head_target_rect=wr, head_match_method="transformed_proximity", head_confidence=sim / 100.0)
 
 
 def _resolve_fuzzy_on_page(
-    arrow: ArrowRecord,
-    parent_match: MatchRecord,
-    blocks: list[tuple[float, float, float, float, str]],
-    threshold: float,
+    arrow: ArrowRecord, parent_match: MatchRecord, blocks: list[tuple[float, float, float, float, str]],
+    threshold: float, _block_scores: list[float] | None = None,
 ) -> ArrowMatch | None:
-    """Guarded fuzzy_on_page (B, AHR-2): relaxed — runs regardless of whether
-    the page has FieldRecords (the old zero-fields gate is gone). Among blocks
-    scoring >= threshold, break ties by proximity to the parent's placed
-    target_rect. Returns a fuzzy_on_page ArrowMatch or None.
-
-    B has a known ~2/88 wrong-row rate (AHR-1) — the one lower-precision path.
-    Its hits are surfaced review_recommended in QC (writer._write_arrows)."""
-    query = arrow.head_text.strip()
-    hits = [
-        (fuzz.token_sort_ratio(query, b[4].strip()), b)
-        for b in blocks
-    ]
-    hits = [(s, b) for s, b in hits if s >= threshold]
+    scores = _block_scores if _block_scores is not None else [fuzz.token_sort_ratio(arrow.head_text.strip(), b[4].strip()) for b in blocks]
+    hits = [(s, b) for s, b in zip(scores, blocks) if s >= threshold]
     if not hits:
         return None
-    best_score = max(s for s, _ in hits)
-    tied = [(s, b) for s, b in hits if s >= best_score - _ARROW_FUZZY_TIE_EPSILON]
-    ref_center = _rect_center(parent_match.target_rect)
-    tied.sort(key=lambda sb: _point_dist(_rect_center(sb[1]), ref_center))
-    score, block = tied[0]
-    return ArrowMatch(
-        arrow_id=arrow.arrow_id,
-        target_page=parent_match.target_page,
-        target_field_id=parent_match.field_id,
-        head_target_rect=(block[0], block[1], block[2], block[3]),
-        head_match_method="fuzzy_on_page",
-        head_confidence=score / 100.0,
-    )
+    best_s, ref_c = max(s for s, _ in hits), _rect_center(parent_match.target_rect)
+    sc, blk = min((sb for sb in hits if sb[0] >= best_s - _ARROW_FUZZY_TIE_EPSILON), key=lambda sb: _point_dist(_rect_center(sb[1]), ref_c))
+    return ArrowMatch(arrow_id=arrow.arrow_id, target_page=parent_match.target_page, target_field_id=parent_match.field_id, head_target_rect=(blk[0], blk[1], blk[2], blk[3]), head_match_method="fuzzy_on_page", head_confidence=sc / 100.0)
 
 
 def _unresolved_arrow_match(arrow_id: str, skip_reason: str | None = None) -> ArrowMatch:
-    return ArrowMatch(
-        arrow_id=arrow_id,
-        target_page=None,
-        target_field_id=None,
-        head_target_rect=None,
-        head_match_method="unresolved",
-        head_confidence=0.0,
-        skip_reason=skip_reason,
-    )
+    return ArrowMatch(arrow_id=arrow_id, target_page=None, target_field_id=None, head_target_rect=None, head_match_method="unresolved", head_confidence=0.0, skip_reason=skip_reason)
 
 
-def _duplicated_annotation_ids(matches: list[MatchRecord]) -> set[str]:
-    """Return the set of annotation_ids that appear more than once in matches.
-
-    Plan D8: a duplicate parent id makes "the" parent MatchRecord ambiguous;
-    affected arrows must resolve unresolved with a QC-visible reason rather
-    than silently picking the last one (the reference branch's behavior).
-    """
-    seen: set[str] = set()
-    dupes: set[str] = set()
-    for m in matches:
-        if m.annotation_id in seen:
-            dupes.add(m.annotation_id)
-        seen.add(m.annotation_id)
-    return dupes
-
-
-def _best_fuzzy_block(
-    query: str,
-    blocks: list[tuple[float, float, float, float, str]],
-    threshold: float,
-) -> tuple[float, tuple[float, float, float, float]] | None:
-    """Return (score, rect) of the best-scoring block >= threshold, else None.
-
-    None too when two blocks tie for best (e.g. two "Yes" options of adjacent
-    questions): text alone can't pick, so defer to Pass C, which uses position.
-    """
-    scored = sorted(
-        ((fuzz.token_sort_ratio(query, text.strip()), (x0, y0, x1, y1))
-         for x0, y0, x1, y1, text in blocks),
-        key=lambda sr: -sr[0],
-    )
-    if not scored or scored[0][0] < threshold:
-        return None
-    if len(scored) > 1 and scored[1][0] >= scored[0][0] - _ARROW_FUZZY_TIE_EPSILON:
+def _best_fuzzy_block(query: str, blocks: list[tuple[float, float, float, float, str]], threshold: float, _scores: list[float] | None = None):
+    raw = _scores if _scores is not None else [fuzz.token_sort_ratio(query, b[4].strip()) for b in blocks]
+    scored = sorted(((s, (b[0], b[1], b[2], b[3])) for s, b in zip(raw, blocks)), key=lambda sr: -sr[0])
+    if not scored or scored[0][0] < threshold or (len(scored) > 1 and scored[1][0] >= scored[0][0] - _ARROW_FUZZY_TIE_EPSILON):
         return None
     return scored[0]
 
 
 def resolve_arrows(
-    arrows: list[ArrowRecord],
-    matches: list[MatchRecord],
-    fields: list[FieldRecord],
-    target_pdf_path: Path,
-    profile: Profile,
-    annotations: list[AnnotationRecord] | None = None,
+    arrows: list[ArrowRecord], matches: list[MatchRecord], fields: list[FieldRecord],
+    target_pdf_path: Path, profile: Profile, annotations: list[AnnotationRecord] | None = None,
 ) -> list[ArrowMatch]:
-    """Resolve each arrow's head endpoint against the target CRF text.
-
-    AHR-2 locked cascade (additive; D1 intact throughout):
-      ``fuzzy_in_field → transformed_proximity (C) → fuzzy_on_page (B) → unresolved``
-
-    For each ArrowRecord:
-      1. Look up the parent annotation's MatchRecord (by tail_annotation_id)
-         in `matches` — any status qualifies (permissive by design; Phase 4's
-         write pass is the actual gate on whether the parent was written, via
-         placed_rects — see src.writer._write_arrows). A duplicate
-         annotation_id in `matches` makes the parent ambiguous and resolves
-         unresolved with ArrowMatch.skip_reason=
-         "duplicate_parent_annotation_id" (plan D8) — a QC-visible,
-         distinguishing reason rather than the generic unresolved fallback.
-      2. Pass A (fuzzy_in_field): fuzzy-match head_text (rapidfuzz
-         token_sort_ratio) against target text blocks intersecting the
-         parent's target_rect inflated by 30pt on each side.
-      3. Pass C (transformed_proximity): map head_vertex through the parent's
-         source-rect → placed target-rect translation (D1: only the
-         transformed point is compared to target rects), then accept the
-         nearest field/text candidate iff ALL guards hold — radius,
-         text-compatibility, locality margin, and page/rect scale. Requires
-         `annotations` (the parent's *source* rect); when omitted, C is
-         silently skipped. Any guard failure defers to Pass B.
-      4. Pass B (guarded fuzzy_on_page): relaxed — runs on every page (the old
-         zero-fields gate is gone), fuzzy-matching head_text against every
-         text block, tie-broken by proximity to the parent's target_rect. Its
-         hits carry a known ~2/88 wrong-row rate and are surfaced
-         review_recommended in QC (writer._write_arrows).
-      5. Otherwise unresolved — with skip_reason "head_outside_radius_and_fuzzy"
-         when C's guard and B's threshold both missed (plan D8).
-
-    (Plan D1 is preserved: neither the removed reference-branch "proximity_field"
-    pass nor anything here compares raw source coordinates to target rects — C
-    only ever compares the *transformed* point.)
-
-    head_target_rect is the matched candidate's bounding box (a text block, or
-    a FieldRecord rect for a C hit). target_field_id and target_page are
-    inherited from the parent MatchRecord.
-    """
+    """Resolve arrow heads via fuzzy_in_field -> transformed_proximity (C) -> fuzzy_on_page (B) -> unresolved."""
     if not arrows:
         return []
-
-    threshold = profile.arrows.head_fuzzy_threshold * 100.0  # rapidfuzz uses 0-100
-
-    duplicated_ids = _duplicated_annotation_ids(matches)
-    annot_id_to_match: dict[str, MatchRecord] = {}
+    thr, seen, dupes = profile.arrows.head_fuzzy_threshold * 100.0, set(), set()
     for m in matches:
-        if m.annotation_id not in duplicated_ids:
-            annot_id_to_match[m.annotation_id] = m
-
-    # Parent *source* rects for Pass C (transformed proximity). Absent →
-    # C is disabled (backward-compatible with pre-AHR-3 call sites).
-    annot_by_id: dict[str, AnnotationRecord] = {a.id: a for a in (annotations or [])}
-
+        if m.annotation_id in seen:
+            dupes.add(m.annotation_id)
+        seen.add(m.annotation_id)
+    pm_by_id = {m.annotation_id: m for m in matches if m.annotation_id not in dupes}
+    annot_by_id = {a.id: a for a in (annotations or [])}
     fields_by_page: dict[int, list[FieldRecord]] = defaultdict(list)
     for f in fields:
         fields_by_page[f.page].append(f)
 
-    # Pre-load target PDF text blocks, keyed by 1-indexed page number.
-    page_blocks_cache: dict[int, list[tuple[float, float, float, float, str]]] = {}
-    doc = fitz.open(str(target_pdf_path))
-    try:
-        page_count = doc.page_count
-        for page_index in range(page_count):
-            page_num = page_index + 1
-            page = doc[page_index]
-            # Span-level blocks (same source extract_arrows uses for head_text):
-            # page.get_text("blocks") glues radio glyphs onto labels ("No\n○").
-            page_blocks_cache[page_num] = [
-                (float(b["rect"][0]), float(b["rect"][1]),
-                 float(b["rect"][2]), float(b["rect"][3]), b["text"])
-                for b in get_text_blocks(page)
-            ]
-    finally:
-        doc.close()
+    needed = {
+        pm.target_page for ar in arrows
+        if ar.tail_annotation_id and ar.tail_annotation_id not in dupes and ar.head_text.strip()
+        and (pm := pm_by_id.get(ar.tail_annotation_id)) is not None and (pm.field_id is not None or pm.match_type == "position_only")
+    }
+    blocks_cache: dict[int, list[tuple[float, float, float, float, str]]] = {}
+    if needed:
+        with fitz.open(str(target_pdf_path)) as doc:
+            for pnum in sorted(needed):
+                if 1 <= pnum <= doc.page_count:
+                    blocks_cache[pnum] = [(float(b["rect"][0]), float(b["rect"][1]), float(b["rect"][2]), float(b["rect"][3]), b["text"]) for b in get_text_blocks(doc[pnum - 1])]
 
     results: list[ArrowMatch] = []
-    for arrow in arrows:
-        if arrow.tail_annotation_id is None:
-            results.append(_unresolved_arrow_match(arrow.arrow_id))
+    for ar in arrows:
+        tid = ar.tail_annotation_id
+        if tid is None:
+            results.append(_unresolved_arrow_match(ar.arrow_id))
+            continue
+        if tid in dupes:
+            results.append(_unresolved_arrow_match(ar.arrow_id, _ARROW_SKIP_DUPLICATE_PARENT_ANNOTATION_ID))
+            continue
+        pm, q = pm_by_id.get(tid), ar.head_text.strip()
+        blocks = blocks_cache.get(pm.target_page) if (pm and q and (pm.field_id is not None or pm.match_type == "position_only")) else None
+        if pm is None or not q or blocks is None:
+            results.append(_unresolved_arrow_match(ar.arrow_id))
             continue
 
-        if arrow.tail_annotation_id in duplicated_ids:
-            results.append(
-                _unresolved_arrow_match(
-                    arrow.arrow_id,
-                    skip_reason=_ARROW_SKIP_DUPLICATE_PARENT_ANNOTATION_ID,
-                )
-            )
-            continue
-
-        parent_match = annot_id_to_match.get(arrow.tail_annotation_id)
-        # position_only parents have no field but a real placement; once
-        # approved and written they keep their arrows (writer gates on D5).
-        if parent_match is None or (
-            parent_match.field_id is None and parent_match.match_type != "position_only"
-        ):
-            results.append(_unresolved_arrow_match(arrow.arrow_id))
-            continue
-
-        query = arrow.head_text.strip()
-        if not query:
-            results.append(_unresolved_arrow_match(arrow.arrow_id))
-            continue
-
-        target_page = parent_match.target_page
-        blocks = page_blocks_cache.get(target_page)
-        if blocks is None:
-            # target_page is out of the PDF's range (or 0/unknown) — nothing to
-            # search. NOTE: an empty-but-present page (blocks == []) is NOT
-            # short-circuited here: candidate C can still match a FieldRecord by
-            # geometry on a page that has fields but no extracted text blocks.
-            results.append(_unresolved_arrow_match(arrow.arrow_id))
-            continue
-
-        page_fields = fields_by_page.get(target_page, [])
-
-        # Pass A: fuzzy match within blocks intersecting the inflated parent rect.
-        infl = _ARROW_HEAD_SEARCH_INFLATE_PT
-        px0 = parent_match.target_rect[0] - infl
-        py0 = parent_match.target_rect[1] - infl
-        px1 = parent_match.target_rect[2] + infl
-        py1 = parent_match.target_rect[3] + infl
-        in_field_blocks = [
-            b for b in blocks
-            if not (b[2] < px0 or b[0] > px1 or b[3] < py0 or b[1] > py1)
+        b_scores = process.cdist([q], [b[4].strip() for b in blocks], scorer=fuzz.token_sort_ratio, dtype=np.float64)[0].tolist() if blocks else []
+        tr = pm.target_rect
+        inf = [
+            (b, s) for b, s in zip(blocks, b_scores)
+            if not (b[2] < tr[0] - _ARROW_HEAD_SEARCH_INFLATE_PT or b[0] > tr[2] + _ARROW_HEAD_SEARCH_INFLATE_PT
+                    or b[3] < tr[1] - _ARROW_HEAD_SEARCH_INFLATE_PT or b[1] > tr[3] + _ARROW_HEAD_SEARCH_INFLATE_PT)
         ]
-        hit = _best_fuzzy_block(query, in_field_blocks, threshold)
-        # A label repeated elsewhere on the page (e.g. "Yes") may be the real
-        # destination of a long connector: let position-aware Pass C decide.
-        if hit is not None and sum(
-            fuzz.token_sort_ratio(query, b[4].strip()) >= hit[0] - _ARROW_FUZZY_TIE_EPSILON
-            for b in blocks
-        ) > 1:
-            hit = None
-        if hit is not None:
-            score, rect = hit
-            results.append(ArrowMatch(
-                arrow_id=arrow.arrow_id,
-                target_page=target_page,
-                target_field_id=parent_match.field_id,
-                head_target_rect=rect,
-                head_match_method="fuzzy_in_field",
-                head_confidence=score / 100.0,
-            ))
+        in_scores = [s for _, s in inf]
+        hit = _best_fuzzy_block(q, [b for b, _ in inf], thr, in_scores)
+        if hit is not None and sum(s >= hit[0] - _ARROW_FUZZY_TIE_EPSILON for s in b_scores) <= 1:
+            results.append(ArrowMatch(arrow_id=ar.arrow_id, target_page=pm.target_page, target_field_id=pm.field_id, head_target_rect=hit[1], head_match_method="fuzzy_in_field", head_confidence=hit[0] / 100.0))
             continue
-
-        # Pass C: transformed proximity (D1-preserving). Only when the parent's
-        # source rect is available; any guard failure falls through to B.
-        parent_annot = annot_by_id.get(arrow.tail_annotation_id)
-        if parent_annot is not None:
-            # After a Pass A tie, C may only choose among labels as good as the
-            # tied ones, never a weaker page-wide match (e.g. "None" for "No").
-            a_best = max(
-                (fuzz.token_sort_ratio(query, b[4].strip()) for b in in_field_blocks),
-                default=0.0,
-            )
-            min_sim = (
-                a_best - _ARROW_FUZZY_TIE_EPSILON if a_best >= threshold
-                else _ARROW_TRANSFORM_TEXT_THRESHOLD
-            )
-            c_match = _resolve_transformed_proximity(
-                arrow, parent_match, parent_annot, page_fields, blocks, min_sim,
-            )
-            if c_match is not None:
-                results.append(c_match)
+        pg_fields, pa = fields_by_page.get(pm.target_page, []), annot_by_id.get(tid)
+        if pa is not None:
+            ab = max(in_scores, default=0.0)
+            min_sim = ab - _ARROW_FUZZY_TIE_EPSILON if ab >= thr else _ARROW_TRANSFORM_TEXT_THRESHOLD
+            if (cm := _resolve_transformed_proximity(ar, pm, pa, pg_fields, blocks, min_sim, b_scores)) is not None:
+                results.append(cm)
                 continue
-
-        # Pass B: guarded (relaxed) fuzzy_on_page + proximity tiebreak.
-        b_match = _resolve_fuzzy_on_page(arrow, parent_match, blocks, threshold)
-        if b_match is not None:
-            results.append(b_match)
+        if (bm := _resolve_fuzzy_on_page(ar, pm, blocks, thr, b_scores)) is not None:
+            results.append(bm)
             continue
-
-        # Plan D8: the residual reason literally names C's radius/guard AND B's
-        # threshold, so only apply it when C actually ran (parent source rect
-        # available) AND the page had something to evaluate (fields or blocks).
-        # A C-disabled call, or an empty page with nothing to be "outside" of,
-        # falls back to the generic head_unresolved (None).
-        searched = bool(blocks) or bool(page_fields)
-        residual = (
-            _ARROW_SKIP_NO_HEAD_MATCH
-            if parent_annot is not None and searched
-            else None
-        )
-        results.append(_unresolved_arrow_match(arrow.arrow_id, skip_reason=residual))
-
+        results.append(_unresolved_arrow_match(ar.arrow_id, _ARROW_SKIP_NO_HEAD_MATCH if pa is not None and (blocks or pg_fields) else None))
     return results
