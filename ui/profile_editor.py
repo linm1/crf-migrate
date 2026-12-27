@@ -162,7 +162,7 @@ def _render_classification_rules_tab(draft: dict, profiles_dir: Path, selected: 
             with c1:
                 for field in ("contains", "starts_with", "regex", "subject_is", "domain_in"):
                     val = st.text_input(field, value=cond.get(field) or "", key=_wk(f"rule_{i}_{field}"))
-                    new_cond[field] = val if val.strip() else None
+                    new_cond[field] = val if val.strip() or val == cond.get(field) else None
             with c2:
                 for field in ("max_length", "min_length"):
                     entered = st.text_input(field, value="" if cond.get(field) is None else str(cond[field]), key=_wk(f"rule_{i}_{field}"))
@@ -249,7 +249,7 @@ def _render_form_name_tab(draft: dict) -> None:
     )
     st.divider()
     entered = st.text_input("Label Prefix", value=cfg.get("label_prefix") or "", key=_wk("fnr_label_prefix"), help='If set, scans blocks for "<prefix>: <value>" and returns the value.')
-    cfg["label_prefix"] = entered if entered.strip() else None
+    cfg["label_prefix"] = entered if entered.strip() or entered == cfg.get("label_prefix") else None
     st.divider()
     orig, to_delete = list(cfg.get("exclude_patterns", [])), None
     patterns = list(orig)
@@ -375,5 +375,6 @@ def _save_profile(profiles_dir: Path, name: str, draft: dict) -> None:
     dump = profile.model_dump()
     st.session_state["profile"], st.session_state["rule_engine"] = profile, engine
     st.session_state["draft_profile_data"], st.session_state["original_profile_data"] = copy.deepcopy(dump), copy.deepcopy(dump)
+    _bump_rev()
     st.success(f"Profile '{name}' saved.")
     st.rerun()

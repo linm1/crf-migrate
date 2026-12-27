@@ -280,9 +280,10 @@ def _exact_pass(
             c_fields = [f for f in sorted_fields if f.page in tpg_set] or sorted_fields
             tpi_pg = tpgs[spi - 1] if tpgs and len(spgs) == len(tpgs) and 1 <= spi <= len(tpgs) else sp
             pg_fields = [f for f in c_fields if f.page == tpi_pg]
-            if len(pg_fields) >= len(sorted_annots):
+            n_rows = max(_assign_row_indices(sorted_annots)) + 1
+            if len(pg_fields) >= n_rows:
                 ay = _row_y(sorted_annots[0])
-                c_fields = sorted(pg_fields, key=(lambda f: abs(f.rect[1] - ay)) if len(sorted_annots) == 1 else (lambda f: f.rect[1]))
+                c_fields = sorted(pg_fields, key=(lambda f: abs(f.rect[1] - ay)) if n_rows == 1 else (lambda f: f.rect[1]))
             _assign(sorted_annots, c_fields)
             continue
 

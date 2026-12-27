@@ -79,6 +79,13 @@ def test_page_missing_from_bookmarks_still_matches(anchor, match_type, field_id)
     assert (by_id["a3"].match_type, by_id["a3"].field_id) == (match_type, field_id)
 
 
+def test_sibling_annotations_stay_on_their_own_page():
+    annots = [_annot("a1", 1, anchor_text="Other"), _annot("a3", 3), _annot("b3", 3)]
+    matches = match_annotations(annots, [_field("f1", 1), _field("f3", 3)], _profile(), {}, {},
+                                source_form_clusters={"f": [[1]]})
+    assert {m.annotation_id: m.field_id for m in matches if m.annotation_id != "a1"} == {"a3": "f3", "b3": "f3"}
+
+
 # M4
 def test_title_bookmarked_twice_on_a_page_is_one_visit(tmp_path):
     doc = fitz.open()
@@ -114,6 +121,21 @@ def test_csv_without_id_column_is_rejected(tmp_path):
             import_annotations_csv(path, [_annot("a1")])
     export_annotations_csv([], path)
     assert import_annotations_csv(path, [_annot("a1")])[1] == ["a1"]
+
+
+@pytest.mark.parametrize("old, new", [
+    (",1.0,", ",NaN,"), (",1.0,", ",inf,"), ('"[0.0, 0.0, 1.0, 1.0]"', '"[0.0, 0.0, NaN, 1.0]"'),
+])
+def test_csv_with_non_finite_numbers_is_rejected(tmp_path, old, new):
+    path = tmp_path / "m.csv"
+    match = MatchRecord(annotation_id="a1", field_id=None, match_type="exact", confidence=1.0,
+                        target_rect=[0, 0, 1, 1], status="approved")
+    export_matches_csv([match], path)
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")
+    with pytest.raises(ValueError):
+        import_matches_csv(path, [match])
 
 
 # M6
@@ -214,15 +236,56 @@ _HARD_PROFILE = dict(
     form_name_rules={"strategy": "top_left_block", "label_prefix": "Form:", "top_region_fraction": 0.2},
     visit_rules=[{"regex": "Visit (\\d)", "value": "V{1}"}],
 )
+_BLANKS_PROFILE = dict(
+    meta={"name": "t"}, domain_codes=["DM"], form_name_rules={"label_prefix": ""},
+    classification_rules=[{"conditions": {"subject_is": "", "contains": "  "}, "category": "_exclude"}],
+)
 
 
-@pytest.mark.parametrize("name", [None, *list_profiles(PROFILES)])
+@pytest.mark.parametrize("name", [_HARD_PROFILE, _BLANKS_PROFILE, *list_profiles(PROFILES)])
 def test_opening_the_editor_does_not_change_the_profile(monkeypatch, tmp_path, name):
-    profile = Profile.model_validate(_HARD_PROFILE) if name is None else load_profile(PROFILES / f"{name}.yaml", PROFILES)
+    profile = Profile.model_validate(name) if isinstance(name, dict) else load_profile(PROFILES / f"{name}.yaml", PROFILES)
     draft = profile.model_dump()
     monkeypatch.setattr(editor, "st", _fake_st())
     _render_all_tabs(draft, tmp_path)
     assert draft == profile.model_dump()
+
+
+# Real Streamlit: only it keeps widget state between runs. Subprocess for the same reason as the boot test.
+_SAVE_TWICE = """
+import sys
+from pathlib import Path
+import yaml
+from streamlit.testing.v1 import AppTest
+profiles = Path(sys.argv[1])
+(profiles / "p.yaml").write_text(yaml.dump({"meta": {"name": "p"}, "domain_codes": [], "classification_rules": [],
+    "form_name_rules": {"exclude_patterns": ["A", "B", "C"]}}), encoding="utf-8")
+at = AppTest.from_string(
+    "from pathlib import Path\\nfrom ui.profile_editor import render_profile_editor\\n"
+    f"render_profile_editor(Path({str(profiles)!r}))", default_timeout=60).run()
+next(t for t in at.text_input if t.label == "Exclude pattern 1").set_value("").run()
+for _ in range(2):
+    at.button(key="pe_save_top").click().run()
+    assert not at.exception, at.exception
+saved = yaml.safe_load((profiles / "p.yaml").read_text(encoding="utf-8"))
+assert saved["form_name_rules"]["exclude_patterns"] == ["B", "C"], saved
+"""
+
+
+def test_saving_twice_keeps_the_remaining_exclude_patterns(tmp_path):
+    done = subprocess.run([sys.executable, "-c", _SAVE_TWICE, str(tmp_path)], cwd=ROOT,
+                          capture_output=True, text=True, encoding="utf-8", timeout=120)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("section, value", [
+    ("style_defaults", {"font_size": 3.5}), ("style_defaults", {"domain_label_font_size": 80}),
+    ("style_defaults", {"text_color": [0, 0, 255]}), ("matching_config", {"exact_threshold": 1.5}),
+    ("form_name_rules", {"min_font_size": 0}), ("form_name_rules", {"top_region_fraction": 0}),
+])
+def test_values_the_editor_cannot_show_are_rejected(section, value):
+    with pytest.raises(ValueError, match=next(iter(value))):
+        Profile.model_validate({"meta": {"name": "t"}, "domain_codes": [], "classification_rules": [], section: value})
 
 
 # M11

@@ -76,9 +76,11 @@ def _import_csv(
         if "page" in row:
             try:
                 row["page"] = int(float(row["page"]))
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
                 row["page"] = 1
         updated.append(model_cls.model_validate(row))
+    for rec in updated:
+        json.dumps(rec.model_dump(), allow_nan=False)  # ValueError on NaN/inf, which a session cannot reload
     flagged = [getattr(rec, id_field) for rec in existing if getattr(rec, id_field) not in id_to_row]
     return updated, flagged
 

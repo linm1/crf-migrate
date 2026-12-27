@@ -1,9 +1,15 @@
 """Pydantic v2 models for CRF-Migrate profile schema."""
 import re
+from typing import Annotated
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 _VALID_FORM_NAME_STRATEGIES = {"largest_bold_text", "top_left_block"}
+
+
+# Ranges match the profile editor widgets, which raise on values outside them.
+_Unit = Annotated[float, Field(ge=0.0, le=1.0)]
+_FontSize = Annotated[float, Field(ge=4.0, le=72.0)]
 
 
 def _check_regex(pattern: str) -> str:
@@ -40,9 +46,9 @@ class ClassificationRule(BaseModel):
 
 class FormNameConfig(BaseModel):
     strategy: str = "largest_bold_text"
-    min_font_size: float = 12.0
+    min_font_size: float = Field(default=12.0, ge=1.0, allow_inf_nan=False)
     exclude_patterns: list[str] = []
-    top_region_fraction: float | None = None
+    top_region_fraction: float | None = Field(default=None, ge=0.05, le=1.0)
     label_prefix: str | None = None
 
     @field_validator("exclude_patterns")
@@ -84,19 +90,19 @@ class AnnotationFilter(BaseModel):
 
 
 class MatchingConfig(BaseModel):
-    exact_threshold: float = 1.0
-    fuzzy_same_form_threshold: float = 0.80
-    fuzzy_cross_form_threshold: float = 0.90
-    position_fallback_confidence: float = 0.50
+    exact_threshold: _Unit = 1.0
+    fuzzy_same_form_threshold: _Unit = 0.80
+    fuzzy_cross_form_threshold: _Unit = 0.90
+    position_fallback_confidence: _Unit = 0.50
     visit_boost: float = 5.0
 
 
 class StyleDefaults(BaseModel):
     font: str = "Arial"
-    font_size: float = 10.0
-    domain_label_font_size: float = 14.0
-    text_color: list[float] = [0.0, 0.0, 0.0]
-    border_color: list[float] = [0.0, 0.0, 0.0]
+    font_size: _FontSize = 10.0
+    domain_label_font_size: _FontSize = 14.0
+    text_color: list[_Unit] = [0.0, 0.0, 0.0]
+    border_color: list[_Unit] = [0.0, 0.0, 0.0]
     fill_color: list[float] | None = None
     use_source_style: bool = False
 
