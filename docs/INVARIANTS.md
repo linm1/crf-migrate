@@ -4,7 +4,13 @@ Generated on branch `feat/fast-lean-verified` (from `main` @ `9249d9a`).
 Verified by [test_formal_invariants.py](../tests/test_formal_invariants.py) (`z3.Solver`) and
 [test_bug_regression_properties.py](../tests/test_bug_regression_properties.py) (`hypothesis`).
 
-## 1. Formally Proved Invariants (`z3.unsat`)
+## 1. Invariants proved on Z3 models (`z3.unsat`)
+
+**Scope.** Each proof is over a hand-written Z3 model of the function, using mathematical reals and integers, not over the Python source. An `unsat` result says the model has the property under its stated assumptions. It does not verify the code, and floating-point rounding is not modelled. A change to production code cannot break a proof by itself; the pytest tests are what exercise the code. In particular:
+
+- I15 assumes `1 <= p <= total`. `render_page_navigator_windowed` enforces that by clamping the stored page.
+- I16 puts the positive-size guard into the model; `test_ce01_*` checks that the code has it.
+- I18 restates the filter as `matched = (has_nl == cond_ml)`; `test_ce06_*` checks the code.
 
 | ID | Module / Function | Statement | Result |
 |----|-------------------|-----------|--------|
@@ -35,15 +41,15 @@ Verified by [test_formal_invariants.py](../tests/test_formal_invariants.py) (`z3
 | CE-2 | `src/matcher.py:_prox_assign` | Co-located sibling annotations split across different fields when `len(candidate_fields) > n_distinct_rows > 1` | Group by `_assign_row_indices` before claiming fields so siblings stay together |
 | CE-3 | `src/matcher.py:_compute_scaled_rect` | `source_dims` with `0` width/height raised `ZeroDivisionError` | Return `list(rect)` unchanged when `source_dims[0] <= 0 or source_dims[1] <= 0` |
 | CE-4 | `src/writer.py:write_annotations` | Post-write `/CL` integrity scan checked pre-existing target PDF annotations and raised `RuntimeError` | Record `written_xrefs` from `_write_single_annotation` and verify only written annotations |
-| CE-5 | `src/writer.py:_write_rc_ds` | Unclamped RGB hex (`-0.5 -> #-80`, `2.0 -> #1FE`) and unescaped apostrophe `'` in XML attribute | Clamp RGB to `[0, 255]` and escape `'` as `&#39;` |
+| CE-5 | `src/writer.py:_write_rc_ds` | Unclamped RGB hex (`-0.5 -> #-80`, `2.0 -> #1FE`) and quote characters in a font name broke the rich-text style | Clamp RGB to `[0, 255]`; drop `' " ; & < >` from font names and escape `'` in text content |
 | CE-6 | `src/rule_engine.py` | `multi_line: false` condition was silently ignored | Check `has_nl != cond.multi_line` whenever `cond.multi_line is not None` |
 | CE-7 | `src/rule_engine.py:extract_visit` | Sequential `.replace("{i}", ...)` double-substituted `{2}` inside capture group 1 | Single-pass `_VISIT_GROUP_RE.sub(...)` |
 | CE-8 | `src/extractor.py:_nearest_text_block_to_point` | Whitespace-only text block could win nearest-block lookup and return `("", rect)` | Filter `usable = [b for b in blocks if b["text"].strip()]` first |
 | CE-9 | `src/csv_handler.py` | `pandas.read_csv` corrupted `"NA"`/`"N/A"`/`"null"` to NaN; empty export crashed on import | Replaced `pandas` with stdlib `csv.DictWriter`/`csv.DictReader` writing headers unconditionally |
 | CE-10 | `src/profile_loader.py:_resolve_inheritance` | Empty YAML `meta:` (`None`) raised `AttributeError` | Use `(raw.get("meta") or {}).get("parent")` |
-| CE-11 | `src/pdf_utils.py:build_form_clusters_from_toc` | Two bookmarks starting on the same page dropped the first bookmark (`end < start`) | Advance `next_start` to the first subsequent bookmark with `p > start` |
+| CE-11 | `src/pdf_utils.py:build_form_clusters_from_toc` | Two bookmarks starting on the same page dropped the first bookmark (`end < start`) | End each cluster at the next later start page; a title repeated on one start page counts once |
 
-## 3. Inherent Non-Invariants (Z3-Synthesized Witnesses, CE-12 to CE-16)
+## 3. Inherent non-invariants (CE-12 to CE-16; CE-12 to CE-14 synthesized by Z3, CE-15 and CE-16 written by hand)
 
 | ID | Property | Witness / Behavior |
 |----|----------|--------------------|
@@ -53,7 +59,7 @@ Verified by [test_formal_invariants.py](../tests/test_formal_invariants.py) (`z3
 | CE-15 | `classify_endpoints` radius enforcement | Function trusts caller's `tail_snap_radius` pre-filtering; distance `999.0` is accepted if passed in |
 | CE-16 | Pass C margin guard float tie | Margin guard compares `c[2] == text_sim` (exact float equality); slightly lower-scoring runner-up inside margin relies on the nearer-compatible-label guard rather than margin |
 
-## 4. Bug History -> Property Test Traceability (39 Families)
+## 4. Bug history to test traceability (39 families: 33 `@given` property tests, 6 fixed cases)
 
 | Prop | Historical Commits | Module / Bug Family |
 |------|--------------------|---------------------|

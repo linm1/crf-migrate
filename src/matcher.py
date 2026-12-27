@@ -156,9 +156,7 @@ def _solve_assignment_matrix(matrix: np.ndarray, threshold_pct: float) -> list[t
     if matrix.size == 0 or matrix.max() == 0.0:
         return []
     if _SCIPY_AVAILABLE:
-        ar, ac = np.flatnonzero(matrix.any(axis=1)), np.flatnonzero(matrix.any(axis=0))
-        sub = matrix[np.ix_(ar, ac)]
-        return [(int(ar[r]), int(ac[c]), float(sub[r, c])) for r, c in zip(*_lsa(-sub)) if sub[r, c] >= threshold_pct]
+        return [(int(r), int(c), float(matrix[r, c])) for r, c in zip(*_lsa(-matrix)) if matrix[r, c] >= threshold_pct]
     warnings.warn("scipy is not available; falling back to greedy matching in fuzzy passes.", RuntimeWarning, stacklevel=4)
     used, results = set(), []
     for i in range(matrix.shape[0]):
@@ -180,34 +178,15 @@ def _bipartite_fuzzy_assign(
     raw_u = process.cdist(uniq_a, uniq_f, scorer=fuzz.token_sort_ratio, dtype=np.float64, workers=workers)
     if raw_u.size == 0 or float(raw_u.max()) + max(0.0, visit_boost) < threshold_pct:
         return []
+    # The solver gets the whole matrix: pruning rows or columns changes which of two equal scores wins.
+    matrix = raw_u[np.ix_(a_idx, f_idx)]
     if visit_boost != 0.0:
         uva, vai = _intern([a.visit.lower() for a in annots])
         uvf, vfi = _intern([f.visit.lower() for f in fields])
         boost_u = np.array([[visit_boost * _visit_match(va, vf) for vf in uvf] for va in uva], dtype=np.float64)
-        active_ua = (raw_u + boost_u.max()).max(axis=1) >= threshold_pct
-        active_uf = (raw_u + boost_u.max()).max(axis=0) >= threshold_pct
-        if not (active_ua.any() and active_uf.any()):
-            return []
-        cand_a = [i for i, ai in enumerate(a_idx) if active_ua[ai]]
-        cand_f = [j for j, fj in enumerate(f_idx) if active_uf[fj]]
-        if not cand_a or not cand_f:
-            return []
-        ca_ai = [a_idx[i] for i in cand_a]
-        cf_fj = [f_idx[j] for j in cand_f]
-        ca_vi = [vai[i] for i in cand_a]
-        cf_vj = [vfi[j] for j in cand_f]
-        sub = raw_u[np.ix_(ca_ai, cf_fj)] + boost_u[np.ix_(ca_vi, cf_vj)]
-        sub[sub < threshold_pct] = 0.0
-        return [(cand_a[r], cand_f[c], s) for r, c, s in _solve_assignment_matrix(sub, threshold_pct)]
-    active_ua = raw_u.max(axis=1) >= threshold_pct
-    active_uf = raw_u.max(axis=0) >= threshold_pct
-    cand_a = [i for i, ai in enumerate(a_idx) if active_ua[ai]]
-    cand_f = [j for j, fj in enumerate(f_idx) if active_uf[fj]]
-    if not cand_a or not cand_f:
-        return []
-    sub = raw_u[np.ix_([a_idx[i] for i in cand_a], [f_idx[j] for j in cand_f])]
-    sub[sub < threshold_pct] = 0.0
-    return [(cand_a[r], cand_f[c], s) for r, c, s in _solve_assignment_matrix(sub, threshold_pct)]
+        matrix += boost_u[np.ix_(vai, vfi)]
+    matrix[matrix < threshold_pct] = 0.0
+    return _solve_assignment_matrix(matrix, threshold_pct)
 
 
 def _row_y(annot: AnnotationRecord) -> float:
@@ -293,11 +272,12 @@ def _exact_pass(
         src_pages = {a.page for a in sorted_annots}
         if len(src_pages) == 1:
             sp = next(iter(src_pages))
-            sci, spi = sl.get(sp, (1, 0)) if form_s else (1, 1)
+            sci, spi = sl.get(sp, (0, 0)) if form_s else (1, 1)
             tci = min(sci, n_tgt)
             tpgs = form_t[tci - 1] if form_t and 1 <= tci <= len(form_t) else []
             spgs = form_s[sci - 1] if form_s and 1 <= sci <= len(form_s) else []
-            c_fields = ([f for f in sorted_fields if f.page in set(tpgs)] or sorted_fields) if tpgs else sorted_fields
+            tpg_set = set(tpgs)
+            c_fields = [f for f in sorted_fields if f.page in tpg_set] or sorted_fields
             tpi_pg = tpgs[spi - 1] if tpgs and len(spgs) == len(tpgs) and 1 <= spi <= len(tpgs) else sp
             pg_fields = [f for f in c_fields if f.page == tpi_pg]
             if len(pg_fields) >= len(sorted_annots):
@@ -350,7 +330,7 @@ def _fuzzy_same_form_pass(
         return []
     use_cls = bool(src_clusters and tgt_clusters)
     s_lk, t_lk = (_build_cluster_rank_lookup(src_clusters), _build_cluster_rank_lookup(tgt_clusters)) if use_cls else ({}, {})
-    a_bk, f_bk = defaultdict(list), defaultdict(list)
+    a_bk, f_bk, form_fields = defaultdict(list), defaultdict(list), defaultdict(list)
     for a in eligible:
         fm = _norm(a.form_name)
         idx = (s_lk.get(fm, {}).get(a.page, (0, 0))[0] if src_clusters.get(fm) else 1) if use_cls else src_rank_map.get(fm, {}).get(a.page, 0)
@@ -358,13 +338,16 @@ def _fuzzy_same_form_pass(
     for f in fields:
         if f.field_type != "checkbox":
             fm = _norm(f.form_name)
-            idx = (t_lk.get(fm, {}).get(f.page, (0, 0))[0] if tgt_clusters.get(fm) else 0) if use_cls else tgt_rank_map.get(fm, {}).get(f.page, 0)
+            idx = t_lk.get(fm, {}).get(f.page, (0, 0))[0] if use_cls else tgt_rank_map.get(fm, {}).get(f.page, 0)
             f_bk[(fm, idx)].append(f)
+            form_fields[fm].append(f)
     results: list[MatchRecord] = []
     for (fm, kidx), grp_a in a_bk.items():
         if use_cls:
             ns, nt = len(src_clusters.get(fm, [])), len(tgt_clusters.get(fm, []))
-            grp_f = f_bk.get((fm, min(kidx, max(nt, 1)) if (ns and nt) else kidx)) if tgt_clusters.get(fm) else f_bk.get((fm, 0))
+            tci = min(kidx, nt) if ns and nt else kidx
+            # A source page outside every cluster (index 0) competes against the whole form.
+            grp_f = f_bk.get((fm, tci)) if 1 <= tci <= nt else form_fields.get(fm)
         else:
             grp_f = f_bk.get((fm, kidx))
         if not grp_f:

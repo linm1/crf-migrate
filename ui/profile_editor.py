@@ -5,13 +5,15 @@ from pathlib import Path
 import streamlit as st
 import yaml
 
-from src.profile_loader import list_profiles, load_profile, validate_profile_data
+from src.profile_loader import list_profiles, load_profile, safe_profile_name, validate_profile_data
 from src.profile_models import Profile
 from src.rule_engine import RuleEngine
 
 _EDITOR_LIST_FIELDS = ("domain_codes", "classification_rules", "visit_rules")
 _EDITOR_DICT_FIELDS = ("form_name_rules", "matching_config", "style_defaults")
 _RULE_CATEGORIES = ["sdtm_mapping", "domain_label", "not_submitted", "note", "_exclude"]
+_TRI_STATE = {"Any": None, "True": True, "False": False}
+_STRATEGIES = ["largest_bold_text", "top_left_block"]
 _MATCH_SLIDERS = (
     ("exact_threshold", "Exact Threshold", 1.0), ("fuzzy_same_form_threshold", "Fuzzy Same-Form Threshold", 0.80),
     ("fuzzy_cross_form_threshold", "Fuzzy Cross-Form Threshold", 0.90), ("position_fallback_confidence", "Position Fallback Confidence", 0.50),
@@ -30,8 +32,7 @@ def render_profile_editor(profiles_dir: Path) -> None:
         title, tb_dup, tb_imp, tb_save = st.columns([5, 1, 1, 1])
         title.header("Profile Editor")
     with tb_dup:
-        if st.button("Duplicate", key="pe_dup", help="Duplicate profile", use_container_width=True):
-            _duplicate_profile(profiles_dir, selected)
+        if st.button("Duplicate", key="pe_dup", help="Duplicate profile", use_container_width=True) and _duplicate_profile(profiles_dir, selected):
             st.rerun()
     with tb_imp:
         if st.button("Import", key="pe_imp_toggle", help="Import YAML profile", use_container_width=True):
@@ -39,8 +40,8 @@ def render_profile_editor(profiles_dir: Path) -> None:
     with tb_save:
         save_requested = st.button("Save", key="pe_save_top", help="Save profile", type="primary", use_container_width=True)
     if st.session_state.get("pe_show_import", False):
-        if (uploaded := st.file_uploader("Upload YAML profile", type=["yaml", "yml"], key="profile_import", label_visibility="visible")) is not None:
-            _import_yaml(profiles_dir, uploaded)
+        uploaded = st.file_uploader("Upload YAML profile", type=["yaml", "yml"], key="profile_import", label_visibility="visible")
+        if uploaded is not None and _import_yaml(profiles_dir, uploaded):
             st.session_state["pe_show_import"] = False
             st.rerun()
     if "draft_profile_data" not in st.session_state:
@@ -72,34 +73,56 @@ def _reset_draft(profiles_dir: Path, name: str) -> None:
     except Exception:
         dump = {}
     st.session_state["draft_profile_data"], st.session_state["original_profile_data"] = copy.deepcopy(dump), copy.deepcopy(dump)
+    _bump_rev()
 
 
-def _select_new_profile(name: str, msg: str) -> None:
-    st.session_state["profile_name"] = name
+def _bump_rev() -> None:
+    st.session_state["_pe_rev"] = st.session_state.get("_pe_rev", 0) + 1
+
+
+def _wk(name: str) -> str:
+    """Widget key that changes when the draft is reloaded or rows move, so old values cannot stick."""
+    rev = st.session_state.get("_pe_rev")
+    return f"{name}_r{rev}" if isinstance(rev, int) else name
+
+
+def _add_profile(profiles_dir: Path, name: str, raw: dict) -> None:
+    """Validate, write and activate a new profile; raises before anything is written or changed."""
+    path = profiles_dir / f"{safe_profile_name(name)}.yaml"
+    if path.exists():
+        raise ValueError(f"Profile '{name}' already exists")
+    profile = validate_profile_data(raw, profiles_dir)
+    engine = RuleEngine(profile)
+    path.write_text(yaml.dump(raw, allow_unicode=True), encoding="utf-8")
+    st.session_state["profile"], st.session_state["rule_engine"], st.session_state["profile_name"] = profile, engine, name
     st.session_state.pop("draft_profile_data", None)
     st.session_state.pop("original_profile_data", None)
-    st.success(msg)
 
 
-def _duplicate_profile(profiles_dir: Path, source_name: str) -> None:
+def _duplicate_profile(profiles_dir: Path, source_name: str) -> bool:
     new_name, i = f"{source_name}_copy", 2
-    dest = profiles_dir / f"{new_name}.yaml"
-    while dest.exists():
-        new_name, dest, i = f"{source_name}_copy{i}", profiles_dir / f"{source_name}_copy{i}.yaml", i + 1
-    raw = yaml.safe_load((profiles_dir / f"{source_name}.yaml").read_text(encoding="utf-8")) or {}
-    raw.setdefault("meta", {})["name"] = new_name
-    dest.write_text(yaml.dump(raw, allow_unicode=True), encoding="utf-8")
-    _select_new_profile(new_name, f"Duplicated to '{new_name}'")
+    while (profiles_dir / f"{new_name}.yaml").exists():
+        new_name, i = f"{source_name}_copy{i}", i + 1
+    try:
+        raw = yaml.safe_load((profiles_dir / f"{source_name}.yaml").read_text(encoding="utf-8")) or {}
+        raw["meta"] = {**(raw.get("meta") or {}), "name": new_name}
+        _add_profile(profiles_dir, new_name, raw)
+    except Exception as exc:
+        st.error(f"Duplicate failed: {exc}")
+        return False
+    return True
 
 
-def _import_yaml(profiles_dir: Path, uploaded) -> None:
+def _import_yaml(profiles_dir: Path, uploaded) -> bool:
     try:
         raw = yaml.safe_load(uploaded.read()) or {}
-        name = raw.get("meta", {}).get("name", uploaded.name.replace(".yaml", "").replace(".yml", ""))
-        (profiles_dir / f"{name}.yaml").write_text(yaml.dump(raw, allow_unicode=True), encoding="utf-8")
-        _select_new_profile(name, f"Imported profile '{name}'")
+        name = (raw.get("meta") or {}).get("name") or Path(uploaded.name).stem
+        raw["meta"] = {**(raw.get("meta") or {}), "name": name}
+        _add_profile(profiles_dir, name, raw)
     except Exception as exc:
         st.error(f"Import failed: {exc}")
+        return False
+    return True
 
 
 def _render_domain_codes_tab(draft: dict) -> None:
@@ -138,18 +161,20 @@ def _render_classification_rules_tab(draft: dict, profiles_dir: Path, selected: 
             new_cond, (c1, c2) = {}, st.columns(2)
             with c1:
                 for field in ("contains", "starts_with", "regex", "subject_is", "domain_in"):
-                    val = st.text_input(field, value=cond.get(field) or "", key=f"rule_{i}_{field}")
+                    val = st.text_input(field, value=cond.get(field) or "", key=_wk(f"rule_{i}_{field}"))
                     new_cond[field] = val if val.strip() else None
             with c2:
                 for field in ("max_length", "min_length"):
-                    entered = st.text_input(field, value="" if cond.get(field) is None else str(cond[field]), key=f"rule_{i}_{field}")
+                    entered = st.text_input(field, value="" if cond.get(field) is None else str(cond[field]), key=_wk(f"rule_{i}_{field}"))
                     try:
                         new_cond[field] = int(entered) if entered.strip() else None
                     except ValueError:
                         new_cond[field] = None
-                new_cond["multi_line"] = st.checkbox("multi_line", value=bool(cond.get("multi_line")), key=f"rule_{i}_multi_line") or None
-                new_cond["fallback"] = st.checkbox("fallback", value=bool(cond.get("fallback")), key=f"rule_{i}_fallback") or None
-            new_cat = st.selectbox("Category", _RULE_CATEGORIES, index=_RULE_CATEGORIES.index(cat) if cat in _RULE_CATEGORIES else 0, key=f"rule_{i}_cat")
+                for flag in ("multi_line", "fallback"):
+                    choice = st.selectbox(flag, list(_TRI_STATE), index=list(_TRI_STATE.values()).index(cond.get(flag)), key=_wk(f"rule_{i}_{flag}"))
+                    new_cond[flag] = _TRI_STATE.get(choice)
+            cats = _RULE_CATEGORIES if cat in _RULE_CATEGORIES else [*_RULE_CATEGORIES, cat]
+            new_cat = st.selectbox("Category", cats, index=cats.index(cat), key=_wk(f"rule_{i}_cat"))
             rules[i] = {**rule, "category": new_cat, "conditions": new_cond}
             b_save, b_del, b_up, _ = st.columns([1, 1, 1, 3], gap="small")
             with b_save:
@@ -164,11 +189,13 @@ def _render_classification_rules_tab(draft: dict, profiles_dir: Path, selected: 
                     to_move_up = i
     if to_delete is not None:
         draft["classification_rules"] = [r for j, r in enumerate(rules) if j != to_delete]
+        _bump_rev()
         st.rerun()
     elif to_move_up is not None:
         moved = list(rules)
         moved[to_move_up - 1], moved[to_move_up] = moved[to_move_up], moved[to_move_up - 1]
         draft["classification_rules"] = moved
+        _bump_rev()
         st.rerun()
     if st.button("Add Rule", key="add_rule_btn", use_container_width=True):
         draft["classification_rules"] = rules + [{"conditions": {"fallback": True}, "category": "sdtm_mapping"}]
@@ -176,7 +203,7 @@ def _render_classification_rules_tab(draft: dict, profiles_dir: Path, selected: 
 
 
 def _cond_summary(cond: dict) -> str:
-    return ", ".join(f"{k}={v!r}" for k, v in cond.items() if v is not None and v is not False) or "(empty)"
+    return ", ".join(f"{k}={v!r}" for k, v in cond.items() if v is not None) or "(empty)"
 
 
 def _render_list_row(index: int, content_fn, del_key: str, col_ratio: list | None = None, prefix: str = "row") -> bool:
@@ -193,33 +220,35 @@ def _render_visit_rules_tab(draft: dict) -> None:
     st.markdown('<p class="pe-section-title">Visit Rules</p><p class="pe-help-text">Map regex patterns to visit names</p>', unsafe_allow_html=True)
     for i, rule in enumerate(orig):
         def _row(i=i, rule=rule):
-            rules[i]["regex"] = st.text_input(f"Visit pattern {i + 1}", value=rule.get("regex", ""), key=f"vr_regex_{i}", label_visibility="collapsed")
+            rules[i]["regex"] = st.text_input(f"Visit pattern {i + 1}", value=rule.get("regex", ""), key=_wk(f"vr_regex_{i}"), label_visibility="collapsed")
+            rules[i]["value"] = st.text_input(f"Visit name {i + 1}", value=rule.get("value", ""), key=_wk(f"vr_value_{i}"), label_visibility="collapsed", placeholder="Visit name")
         if _render_list_row(i, _row, del_key=f"del_row_vr_{i}", col_ratio=[20, 1], prefix="vr"):
             to_delete = i
     if to_delete is not None:
         draft["visit_rules"] = [r for i, r in enumerate(orig) if i != to_delete]
+        _bump_rev()
         st.rerun()
     draft["visit_rules"] = rules
     if st.button("Add Visit Rule", key="add_visit_rule", use_container_width=True):
-        draft["visit_rules"] = rules + [{"regex": ""}]
+        draft["visit_rules"] = rules + [{"regex": "", "value": ""}]
         st.rerun()
 
 
 def _render_form_name_tab(draft: dict) -> None:
     cfg = draft.get("form_name_rules", {})
     st.markdown('<p class="pe-section-title">Form Name Rules</p>', unsafe_allow_html=True)
-    cfg["strategy"] = st.selectbox("Strategy", ["largest_bold_text"], index=0, key="fnr_strategy")
-    cfg["min_font_size"] = st.number_input("Min Font Size", value=float(cfg.get("min_font_size", 12.0)), min_value=1.0, step=0.5, key="fnr_min_font")
+    cfg["strategy"] = st.selectbox("Strategy", _STRATEGIES, index=_STRATEGIES.index(cfg.get("strategy", _STRATEGIES[0])), key=_wk("fnr_strategy"))
+    cfg["min_font_size"] = st.number_input("Min Font Size", value=float(cfg.get("min_font_size", 12.0)), min_value=1.0, step=0.5, key=_wk("fnr_min_font"))
     st.divider()
     cfg["top_region_fraction"] = (
-        st.number_input("Top Region Fraction", value=float(cfg.get("top_region_fraction") or 0.25), min_value=0.05, max_value=1.0, step=0.05, key="fnr_trf_value",
+        st.number_input("Top Region Fraction", value=float(cfg.get("top_region_fraction") or 0.25), min_value=0.05, max_value=1.0, step=0.05, key=_wk("fnr_trf_value"),
                         help="Fraction of page height (0.05–1.0). E.g. 0.25 = top quarter of page.")
-        if st.checkbox("Restrict to top region of page", value=cfg.get("top_region_fraction") is not None, key="fnr_trf_enabled",
+        if st.checkbox("Restrict to top region of page", value=cfg.get("top_region_fraction") is not None, key=_wk("fnr_trf_enabled"),
                        help="Only consider text blocks in the top N% of page height when selecting the form name.")
         else None
     )
     st.divider()
-    entered = st.text_input("Label Prefix", value=cfg.get("label_prefix") or "", key="fnr_label_prefix", help='If set, scans blocks for "<prefix>: <value>" and returns the value.')
+    entered = st.text_input("Label Prefix", value=cfg.get("label_prefix") or "", key=_wk("fnr_label_prefix"), help='If set, scans blocks for "<prefix>: <value>" and returns the value.')
     cfg["label_prefix"] = entered if entered.strip() else None
     st.divider()
     orig, to_delete = list(cfg.get("exclude_patterns", [])), None
@@ -227,10 +256,14 @@ def _render_form_name_tab(draft: dict) -> None:
     st.markdown('<p class="pe-field-label">Exclude Patterns</p>', unsafe_allow_html=True)
     for i, pat in enumerate(orig):
         def _pat(i=i, pat=pat):
-            patterns[i] = st.text_input(f"Exclude pattern {i + 1}", value=pat, key=f"fnr_pat_{i}", label_visibility="collapsed")
+            patterns[i] = st.text_input(f"Exclude pattern {i + 1}", value=pat, key=_wk(f"fnr_pat_{i}"), label_visibility="collapsed")
         if _render_list_row(i, _pat, del_key=f"del_row_fnr_{i}", col_ratio=[6, 1], prefix="fnr"):
             to_delete = i
     cfg["exclude_patterns"] = [p for j, p in enumerate(orig) if j != to_delete] if to_delete is not None else patterns
+    if to_delete is not None:
+        draft["form_name_rules"] = cfg
+        _bump_rev()
+        st.rerun()
     if st.button("Add Exclude Pattern", key="add_exclude_pat", use_container_width=True):
         cfg["exclude_patterns"] = patterns + [""]
         draft["form_name_rules"] = cfg
@@ -243,9 +276,9 @@ def _render_matching_tab(draft: dict) -> None:
     cfg = dict(draft.get("matching_config", {}))
     st.markdown('<p class="pe-section-title">Matching Configuration</p>', unsafe_allow_html=True)
     for key, label, default in _MATCH_SLIDERS:
-        val = float(st.session_state.get(f"mc_{key}", cfg.get(key, default)))
+        val = float(st.session_state.get(_wk(f"mc_{key}"), cfg.get(key, default)))
         st.markdown(f'<div class="pe-slider-label"><span class="pe-field-label">{label}</span><span class="pe-slider-badge">{val:.2f}</span></div>', unsafe_allow_html=True)
-        cfg[key] = st.slider(label, 0.0, 1.0, value=val, step=0.01, key=f"mc_{key}", label_visibility="collapsed")
+        cfg[key] = st.slider(label, 0.0, 1.0, value=val, step=0.01, key=_wk(f"mc_{key}"), label_visibility="collapsed")
     draft["matching_config"] = cfg
 
 
@@ -263,12 +296,12 @@ def _render_rgb_picker(label: str, raw: list, key_prefix: str, disabled: bool) -
 def _render_style_tab(draft: dict) -> None:
     cfg = dict(draft.get("style_defaults", {}))
     st.markdown('<p class="pe-section-title">Style Defaults</p>', unsafe_allow_html=True)
-    disabled = cfg["use_source_style"] = st.toggle("Use source annotation style", value=bool(cfg.get("use_source_style", False)), key="style_use_source", help="Replicate source aCRF font, size, color, and weight instead of unified defaults.")
+    disabled = cfg["use_source_style"] = st.toggle("Use source annotation style", value=bool(cfg.get("use_source_style", False)), key=_wk("style_use_source"), help="Replicate source aCRF font, size, color, and weight instead of unified defaults.")
     cfg["font"] = cfg.get("font", "Arial,BoldItalic")
-    cfg["font_size"] = st.number_input("Font Size", 4.0, 72.0, float(cfg.get("font_size", 18.0)), 0.5, key="style_font_size", disabled=disabled)
-    cfg["domain_label_font_size"] = st.number_input("Domain Label Font Size", 4.0, 72.0, float(cfg.get("domain_label_font_size", 14.0)), 0.5, key="style_domain_label_font_size", disabled=disabled)
-    cfg["text_color"] = _render_rgb_picker("Text Color (R, G, B)", cfg.get("text_color", [0.0, 0.0, 0.0]), "style_tc", disabled)
-    cfg["border_color"] = _render_rgb_picker("Border Color (R, G, B)", cfg.get("border_color", [0.75, 1.0, 1.0]), "style_bc", disabled)
+    cfg["font_size"] = st.number_input("Font Size", 4.0, 72.0, float(cfg.get("font_size", 18.0)), 0.5, key=_wk("style_font_size"), disabled=disabled)
+    cfg["domain_label_font_size"] = st.number_input("Domain Label Font Size", 4.0, 72.0, float(cfg.get("domain_label_font_size", 14.0)), 0.5, key=_wk("style_domain_label_font_size"), disabled=disabled)
+    cfg["text_color"] = _render_rgb_picker("Text Color (R, G, B)", cfg.get("text_color", [0.0, 0.0, 0.0]), _wk("style_tc"), disabled)
+    cfg["border_color"] = _render_rgb_picker("Border Color (R, G, B)", cfg.get("border_color", [0.75, 1.0, 1.0]), _wk("style_bc"), disabled)
     draft["style_defaults"] = cfg
 
 
@@ -333,14 +366,14 @@ def _save_profile(profiles_dir: Path, name: str, draft: dict) -> None:
     vd = profile.model_dump()
     try:
         merged = _merge_changed_editor_fields(raw or copy.deepcopy(vd), vd, st.session_state.get("original_profile_data") or {}, profiles_dir)
-        validate_profile_data(merged, profiles_dir)
+        profile = validate_profile_data(merged, profiles_dir)
+        engine = RuleEngine(profile)
     except Exception as exc:
         st.error(f"Validation error: {exc}")
         return
     path.write_text(yaml.dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    profile = load_profile(path, profiles_dir)
     dump = profile.model_dump()
-    st.session_state["profile"], st.session_state["rule_engine"] = profile, RuleEngine(profile)
+    st.session_state["profile"], st.session_state["rule_engine"] = profile, engine
     st.session_state["draft_profile_data"], st.session_state["original_profile_data"] = copy.deepcopy(dump), copy.deepcopy(dump)
     st.success(f"Profile '{name}' saved.")
     st.rerun()

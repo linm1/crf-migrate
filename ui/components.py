@@ -1,4 +1,5 @@
 """Shared UI widgets, cached PDF rendering helpers, and phase-invalidation utilities."""
+import csv
 from functools import lru_cache
 from html import escape
 from pathlib import Path
@@ -10,6 +11,7 @@ import fitz  # PyMuPDF
 import streamlit as st
 
 from src.models import FieldRecord
+from src.pdf_utils import unrotated_size
 from ui.loader import clear_loader, loader_html
 
 FIELD_TYPES = ["text_field", "checkbox", "date_field", "table_row", "section_header"]
@@ -20,7 +22,8 @@ def render_page_navigator_windowed(total_pages: int, key: str) -> int:
     if total_pages <= 0:
         return 1
     page_key, win_key = f"_pgnav_{key}", f"_pgwin_{key}"
-    current = int(st.session_state.setdefault(page_key, 1))
+    # A filter or a shorter PDF can leave the stored page past the end.
+    current = st.session_state[page_key] = max(1, min(int(st.session_state.setdefault(page_key, 1)), total_pages))
     win_start = 1 if current < 10 else (current // 10) * 10
     win_end = min(win_start + (8 if win_start == 1 else 9), total_pages)
     st.session_state[win_key] = win_start
@@ -95,8 +98,11 @@ def render_csv_topbar(
                 data = p.read_bytes()
                 st.session_state[ck] = (fp, data)
         st.download_button("Export CSV", data=data, file_name=file_name, mime="text/csv", key=f"{key_prefix}_export_btn", use_container_width=True, disabled=not bool(records and session))
+    rev_key, note_key = f"_{key_prefix}_csv_rev", f"_{key_prefix}_csv_note"
     with tb_import:
-        upload = st.file_uploader("Import CSV", type=["csv"], key=f"{key_prefix}_csv_upload", label_visibility="collapsed")
+        upload = st.file_uploader("Import CSV", type=["csv"], key=f"{key_prefix}_csv_upload_{st.session_state.get(rev_key, 0)}", label_visibility="collapsed")
+    if note := st.session_state.pop(note_key, None):
+        st.warning(note)
     if upload is None:
         return
     if not session:
@@ -108,24 +114,30 @@ def render_csv_topbar(
         return
     csv_path = session.workspace / f"{stem}_import.csv"
     csv_path.write_bytes(upload.read())
-    updated, flagged = import_fn(csv_path, records)
+    try:
+        updated, flagged = import_fn(csv_path, records)
+    except (ValueError, KeyError, csv.Error) as exc:
+        st.error(f"Import failed: {exc}")
+        return
+
+    def _apply(result: list) -> None:
+        # A new uploader key drops the file, so one upload is imported exactly once.
+        st.session_state[rev_key] = st.session_state.get(rev_key, 0) + 1
+        on_commit(result)
+        invalidate_phases(invalidate)
+        st.rerun()
+
     if flagged and confirm_delete:
         st.warning(f"{len(flagged)} existing {missing_label} missing from CSV: {', '.join(flagged[:5])}{'...' if len(flagged) > 5 else ''}")
         c1, c2 = st.columns(2)
         if c1.button("Confirm (remove missing)", key=f"{key_prefix}_csv_confirm"):
-            on_commit([r for r in updated if r.id not in flagged])
-            invalidate_phases(invalidate)
-            st.rerun()
+            _apply([r for r in updated if r.id not in flagged])
         if c2.button("Keep all", key=f"{key_prefix}_csv_keep"):
-            on_commit(updated)
-            invalidate_phases(invalidate)
-            st.rerun()
+            _apply(updated)
     else:
         if flagged:
-            st.warning(f"{len(flagged)} {missing_label} missing from CSV.")
-        on_commit(updated)
-        invalidate_phases(invalidate)
-        st.rerun()
+            st.session_state[note_key] = f"{len(flagged)} {missing_label} missing from CSV."
+        _apply(updated)
 
 
 def render_field_editor_list(
@@ -137,7 +149,8 @@ def render_field_editor_list(
         st.info(f"No fields on page {selected_page}.")
         return
     for local_idx, (global_idx, field) in enumerate(page_fields):
-        k = f"{key_prefix}_f_p{selected_page}_{local_idx}"
+        # Keyed by record and CSV revision so a widget never carries a value onto another or a re-imported record.
+        k = f"{key_prefix}_f_{field.id}_{st.session_state.get(f'_{key_prefix}_csv_rev', 0)}"
         with st.container(key=f"{key_prefix}_field_p{selected_page}_{local_idx}"):
             with st.expander(f"**{field.field_type or '—'}** · {field.label or '—'}", expanded=False):
                 c1, c2 = st.columns(2)
@@ -165,7 +178,7 @@ def _file_sig(pdf_path: Path) -> tuple[str, int, int] | None:
 
 def get_page_dims_from_pdf(pdf_path: Path) -> dict[int, tuple[float, float]]:
     with fitz.open(str(pdf_path)) as doc:
-        return {i + 1: (doc[i].rect.width, doc[i].rect.height) for i in range(doc.page_count)}
+        return {i + 1: unrotated_size(doc[i]) for i in range(doc.page_count)}
 
 
 @lru_cache(maxsize=32)

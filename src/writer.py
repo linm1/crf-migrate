@@ -6,6 +6,7 @@ import fitz  # PyMuPDF
 
 from src.arrow_geometry import clamp_to_page, edge_midpoint_from_direction, hybrid_endpoint_placement
 from src.models import AnnotationRecord, ArrowMatch, ArrowRecord, MatchRecord
+from src.pdf_utils import unrotated_size
 from src.profile_models import Profile
 
 _FALLBACK_FILL: tuple[float, float, float] = (0.75, 1.0, 1.0)
@@ -15,6 +16,7 @@ _BOLD_RE = re.compile(r"(?i)(bold|hebo|hebi|cobo|cobi|tibo|tibi)")
 _ITALIC_RE = re.compile(r"(?i)(italic|oblique|heit|hebi|coit|cobi|tiit|tibi)")
 _STYLE_SUFFIX_RE = re.compile(r"(?i)[,\-\s]+(bold\s*italic|bold\s*oblique|italic|oblique|bold)\s*$")
 _CL_LINE_RE = re.compile(r"/CL\s*\[[^\]]*\]\s*\n?")
+_CSS_UNSAFE_RE = re.compile(r"""['";&<>]""")
 _AP_RG_RE, _AP_HELV_RE = re.compile(rb"[\d.][\d. ]* RG\b"), re.compile(rb"/Helv\b")
 _BASE14_MAP: dict[tuple[str, bool, bool], tuple[str, str]] = {
     ("helvetica", False, False): ("helv", "Helvetica"), ("helvetica", False, True): ("heit", "Helvetica-Oblique"),
@@ -73,7 +75,9 @@ def write_annotations(
         if annot is None or match.target_page <= 0 or pidx >= doc.page_count:
             skipped_ids.append(match.annotation_id)
             continue
-        page = page_cache.setdefault(pidx, doc[pidx])
+        if pidx not in page_cache:
+            page_cache[pidx] = doc[pidx]
+        page = page_cache[pidx]
         written_xrefs.append(_write_single_annotation(page, match.target_rect, annot, profile, doc, font_cache))
         written_ids.append(match.annotation_id)
         placed_rects[match.annotation_id] = match.target_rect
@@ -139,7 +143,8 @@ def _write_rc_ds(
     text_color: tuple[float, float, float], is_bold: bool, is_italic: bool,
 ) -> None:
     r, g, b = (max(0, min(255, round(c * 255))) for c in text_color)
-    parts = [f"font-size:{fontsize:.2f}pt", f"font-family:'{_xml_escape(family)}'"]
+    family = _CSS_UNSAFE_RE.sub("", family)
+    parts = [f"font-size:{fontsize:.2f}pt", f"font-family:'{family}'"]
     if is_bold:
         parts.append("font-weight:bold")
     if is_italic:
@@ -200,7 +205,7 @@ def _write_single_arrow(
     tail_pt = hybrid_endpoint_placement(src_r, arrow.tail_vertex, tgt_r, ((head_r[0] + head_r[2]) / 2.0, (head_r[1] + head_r[3]) / 2.0), tol)
     head_pt = hybrid_endpoint_placement(arrow.head_source_rect, arrow.head_vertex, head_r, tail_pt, tol) if arrow.head_source_rect is not None else edge_midpoint_from_direction(tail_pt, head_r)
     page, s = doc[pidx], arrow.style
-    pr = (0.0, 0.0, float(page.rect.width), float(page.rect.height))
+    pr = (0.0, 0.0, *unrotated_size(page))
     a = page.add_line_annot(fitz.Point(*clamp_to_page(tail_pt, pr)), fitz.Point(*clamp_to_page(head_pt, pr)))
     a.set_colors(stroke=list(s.stroke_color))
     a.set_border(width=s.width, dashes=list(s.dashes))

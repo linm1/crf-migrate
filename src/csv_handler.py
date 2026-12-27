@@ -47,8 +47,12 @@ def _import_csv(
 ) -> tuple[list[T], list[str]]:
     id_to_row: dict[str, dict] = {}
     new_rows: list[dict] = []
-    with path.open("r", encoding="utf-8", newline="") as f:
-        for raw_row in csv.DictReader(f):
+    # utf-8-sig: Excel writes a BOM that would otherwise corrupt the first column name.
+    with path.open("r", encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        if id_field not in (reader.fieldnames or []):
+            raise ValueError(f"CSV is missing the '{id_field}' column")
+        for raw_row in reader:
             row = {k: ("" if v is None else v) for k, v in raw_row.items() if k is not None}
             for col in json_cols:
                 if col in row and isinstance(row[col], str):

@@ -16,13 +16,16 @@ def build_form_clusters_from_toc(pdf_path: Path) -> dict[str, list[list[int]]]:
             toc, page_count = doc.get_toc(simple=True), doc.page_count
     except Exception:
         return {}
+    # A title bookmarked twice on one page is one visit, so dedupe on (title, start page).
     entries = sorted(
-        ((t.strip().lower(), int(p)) for _, t, p in toc if isinstance(p, int) and p >= 1 and t and t.strip()),
+        dict.fromkeys((t.strip().lower(), int(p)) for _, t, p in toc if isinstance(p, int) and p >= 1 and t and t.strip()),
         key=lambda t: t[1],
     )
+    starts = sorted({p for _, p in entries})
+    next_start = dict(zip(starts, starts[1:] + [page_count + 1]))
     result: dict[str, list[list[int]]] = {}
-    for idx, (title, start) in enumerate(entries):
-        end = min(next((p for _, p in entries[idx + 1:] if p > start), page_count + 1) - 1, page_count)
+    for title, start in entries:
+        end = min(next_start[start] - 1, page_count)
         if end >= start:
             result.setdefault(title, []).append(list(range(start, end + 1)))
     return result
@@ -67,6 +70,12 @@ def find_nearest_label(
     return find_nearest_in_prepared(
         marker_rect, prepare_left_column_blocks(text_blocks, left_column_tolerance_px, exclude_patterns), max_vert_distance_px
     )
+
+
+def unrotated_size(page: fitz.Page) -> tuple[float, float]:
+    """Page width and height in the unrotated space used by text and annotation rects."""
+    r = page.rect * page.derotation_matrix
+    return r.width, r.height
 
 
 def make_clean_page(page: fitz.Page) -> tuple[fitz.Document, fitz.Page]:
@@ -127,8 +136,9 @@ def get_text_blocks(page: fitz.Page, annot_rects: list[fitz.Rect] | None = None)
 
 
 def get_clean_text_blocks(page: fitz.Page) -> list[TextBlock]:
-    """Extract annotation-free text blocks via DisplayList when unrotated, else clean copy."""
-    if getattr(page, "rotation", 0) == 0:
+    """Extract annotation-free text blocks via DisplayList when safe, else clean copy."""
+    # get_displaylist(annots=False) also drops form-widget text, so widget pages take the copy path.
+    if getattr(page, "rotation", 0) == 0 and not getattr(page, "first_widget", None):
         try:
             dl = page.get_displaylist(annots=False)
             return _blocks_from_raw(fitz.TextPage(dl.get_textpage(flags=fitz.TEXT_PRESERVE_WHITESPACE)).extractDICT(), None)

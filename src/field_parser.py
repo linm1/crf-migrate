@@ -6,7 +6,9 @@ from pathlib import Path
 import fitz  # PyMuPDF
 
 from src.models import FieldRecord
-from src.pdf_utils import find_nearest_in_prepared, get_annotation_rects, get_text_blocks, prepare_left_column_blocks
+from src.pdf_utils import (
+    find_nearest_in_prepared, get_annotation_rects, get_text_blocks, prepare_left_column_blocks, unrotated_size,
+)
 from src.profile_models import Profile
 from src.rule_engine import RuleEngine, TextBlock
 
@@ -44,9 +46,8 @@ def extract_fields(pdf_path: Path, profile: Profile, rule_engine: RuleEngine) ->
 
 def _process_page(page: fitz.Page, page_num: int, profile: Profile, rule_engine: RuleEngine) -> list[FieldRecord]:
     text_blocks = _get_text_blocks(page)
-    page_w, page_h = page.rect.width, page.rect.height
-    if page_h > 0:
-        cutoff = (profile.form_name_rules.top_region_fraction or 0.35) * page_h
+    if page.rect.height > 0:
+        cutoff = (profile.form_name_rules.top_region_fraction or 0.35) * page.rect.height
         if any(b["rect"][1] <= cutoff and _CODELIST_PAGE_RE.search(b["text"]) for b in text_blocks):
             return []
     visit = rule_engine.extract_visit(" ".join(b["text"] for b in text_blocks)) or ""
@@ -63,6 +64,7 @@ def _process_page(page: fitz.Page, page_num: int, profile: Profile, rule_engine:
         else:
             non_markers.append(block)
     excl = rule_engine.anchor_exclude_patterns
+    page_w, page_h = unrotated_size(page)
     records = _collect_section_headers(
         non_markers, page_num, "", visit, profile.form_name_rules.min_font_size, excl, page_w, page_h
     ) + _resolve_marker_labels(

@@ -24,7 +24,7 @@ CLEARABLE_STATE_KEYS = [
     "annotations", "fields", "matches", "qc_report", "source_pdf_path", "target_pdf_path",
     "output_pdf_path", "phases_complete", "current_page", "p1_page", "p2_page", "p3_page",
     "p3_filter_type", "p3_filter_status", "_p3_drawer_id", "_p3_drawer_selected",
-    "sidebar_workspace", "arrows", "arrow_matches",
+    "sidebar_workspace", "arrows", "arrow_matches", "source_fields", "source_pdf_name", "target_pdf_name",
 ]
 _SAFE_SESSION_NAME = re.compile(r"^session_[\w\-]+$")
 _SESSION_ARTIFACTS = (
@@ -54,7 +54,8 @@ def _load_session_into_state(sess: Session) -> None:
         except exc_types:
             st.session_state[key] = default
     for key, fname in (("source_pdf_path", "source_acrf.pdf"), ("target_pdf_path", "target_crf.pdf"), ("output_pdf_path", "output_acrf.pdf")):
-        st.session_state[key] = (p := ws / fname) if p.exists() else None
+        p = ws / fname
+        st.session_state[key] = p if p.exists() else None
     st.session_state["phases_complete"] = {1: (ws / "annotations.json").exists(), 2: (ws / "fields.json").exists(), 3: (ws / "matches.json").exists(), 4: (ws / "output_acrf.pdf").exists()}
 
 

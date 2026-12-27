@@ -96,12 +96,13 @@ def _render_review_panel(annotations: list[AnnotationRecord], source_fields: lis
         if not page_annots:
             st.info(f"No annotations on page {pg}.")
         for local_idx, (global_idx, a) in enumerate(page_annots):
-            k = f"p1_a_p{pg}_{local_idx}"
+            k = f"p1_a_{a.id}_{st.session_state.get('_p1_csv_rev', 0)}"
             with st.container(key=f"p1_annot_p{pg}_{local_idx}"), st.expander(f"**{a.category or '—'}** · {(a.content or a.anchor_text) or '—'}", expanded=False):
                 c1, c2 = st.columns(2)
                 content = c1.text_area("Content", value=a.content, key=f"{k}_content")
                 domain = c1.text_input("Domain", value=a.domain, key=f"{k}_domain")
-                cat = c1.selectbox("Category", _ANNOT_CATEGORIES, index=_ANNOT_CATEGORIES.index(a.category) if a.category in _ANNOT_CATEGORIES else 0, key=f"{k}_cat")
+                cats = _ANNOT_CATEGORIES if a.category in _ANNOT_CATEGORIES else [*_ANNOT_CATEGORIES, a.category]
+                cat = c1.selectbox("Category", cats, index=cats.index(a.category), key=f"{k}_cat")
                 anchor = c2.text_input("Anchor Text", value=a.anchor_text, key=f"{k}_anchor")
                 form_name = c2.text_input("Form Name", value=a.form_name, key=f"{k}_form")
                 visit = c2.text_input("Visit", value=a.visit, key=f"{k}_visit")

@@ -124,6 +124,10 @@ def test_i03_relative_offset_apply_inverse_bijection():
     s = z3.Solver()
     s.add(x1 > x0, y1 > y0)
     _prove(s, z3.Or(x0 + ox * w != x, y0 + oy * h != y), "I3 bijection")
+    u, v = z3.Reals("u v")
+    back = z3.Solver()
+    back.add(x1 > x0, y1 > y0)
+    _prove(back, z3.Or((x0 + u * w - x0) / w != u, (y0 + v * h - y0) / h != v), "I3 reverse")
 
 
 def test_i04_edge_midpoint_strict_exteriority_and_offset():
@@ -310,8 +314,10 @@ def test_i18_multiline_boolean_filter_soundness():
 # ---------------------------------------------------------------------------
 
 def test_ce01_hybrid_endpoint_placement_zero_width_source_box():
-    pt = hybrid_endpoint_placement((50.0, 10.0, 50.0, 30.0), (50.0, 20.0), (100.0, 10.0, 150.0, 30.0), (0.0, 20.0))
+    pt = hybrid_endpoint_placement((50.0, 10.0, 50.0, 30.0), (50.0, 20.0), (100.0, 10.0, 101.0, 30.0), (0.0, 20.0))
     assert pt == (99.0, 20.0)
+    pt = hybrid_endpoint_placement((10.0, 50.0, 30.0, 50.0), (20.0, 50.0), (100.0, 10.0, 150.0, 11.0), (125.0, 0.0))
+    assert pt == (125.0, 9.0)
 
 
 def test_ce02_prox_assign_preserves_siblings_when_fields_outnumber_rows():

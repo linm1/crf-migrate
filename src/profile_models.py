@@ -45,6 +45,12 @@ class FormNameConfig(BaseModel):
     top_region_fraction: float | None = None
     label_prefix: str | None = None
 
+    @field_validator("exclude_patterns")
+    @classmethod
+    def validate_exclude_patterns(cls, v: list[str]) -> list[str]:
+        # A blank pattern matches every block, so it is dropped rather than saved.
+        return [_check_regex(p) for p in v if p.strip()]
+
     @field_validator("strategy")
     @classmethod
     def validate_strategy(cls, v: str) -> str:

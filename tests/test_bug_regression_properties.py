@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import html
 import re
 import tempfile
 import warnings
@@ -29,6 +30,7 @@ from src.extractor import (
     _parse_richtext_color,
     _parse_richtext_typography,
     _stroke_to_rgb,
+    extract_annotations,
     extract_arrows,
 )
 from src.field_parser import (
@@ -138,11 +140,18 @@ _unit_rgb = st.lists(st.floats(0.0, 1.0, allow_nan=False, allow_infinity=False),
 # --- RuleEngine / ProfileLoader / PDF Utils (Props 1-9) --------------------
 
 @_PURE
-@given(body=st.text(alphabet="ABCDEFG 0123456789", min_size=1, max_size=20), pad=st.sampled_from(["\n", "\r\n", "\n\n"]))
+@given(body=st.text(alphabet="ABCDEFG 0123456789", min_size=1, max_size=20).filter(str.strip), pad=st.sampled_from(["\n", "\r\n", "\n\n"]))
 def test_prop01_stripped_trailing_leading_newlines_not_multiline(body, pad):
     """a5c80f4, 614181b: strip() prevents trailing/leading newlines from triggering multi_line."""
-    eng = RuleEngine(_profile())
-    assert eng.classify((pad + body + pad).strip(), "DM")[0] == "sdtm_mapping"
+    prof = _profile()
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "s.pdf"
+        doc = fitz.open()
+        doc.new_page().add_freetext_annot(fitz.Rect(50, 50, 300, 200), pad + body + pad).update()
+        doc.save(str(path))
+        doc.close()
+        (rec,) = extract_annotations(path, prof, RuleEngine(prof))
+    assert (rec.category, rec.content) == ("sdtm_mapping", body.strip())
 
 
 @_PURE
@@ -660,19 +669,22 @@ def test_prop37_writer_viewer_safety_arbitrary_styles_and_escapes(font, text_col
         ar = ArrowRecord(arrow_id="d1", source_page=1, tail_vertex=(50, 60), head_vertex=(20, 60), tail_annotation_id=a.id, head_text="X",
                          style=ArrowStyle(stroke_color=(0, 0, 0), width=1.5, dashes=[4.0, 2.0], tail_line_end=0, head_line_end=4))
         am = ArrowMatch(arrow_id="d1", target_page=1, target_field_id=None, head_target_rect=(10, 55, 30, 65), head_match_method="fuzzy_in_field", head_confidence=1.0)
-        write_annotations(t, o, [m], [a], prof, arrows=[ar], arrow_matches=[am])
+        qc = write_annotations(t, o, [m], [a], prof, arrows=[ar], arrow_matches=[am])
+        assert (qc["written"], qc["arrows_written"]) == (1, 1)
         out = fitz.open(str(o))
         try:
+            assert sorted(an.type[1] for an in out[0].annots()) == ["FreeText", "Line"]
             for an in out[0].annots():
                 if an.type[1] == "FreeText":
                     da = out.xref_get_key(an.xref, "DA")[1]
-                    assert set(re.findall(r"/([\w,-]+) [\d.]+ Tf", da)) <= _BASE14
+                    fonts = set(re.findall(r"/([\w,-]+) [\d.]+ Tf", da))
+                    assert fonts and fonts <= _BASE14
                     assert out.xref_get_key(an.xref, "CL")[0] == "null"
                     assert out.xref_get_key(an.xref, "IC")[0] == "null"
-                    assert out.xref_get_key(an.xref, "RC")[0] != "null"
+                    assert html.escape(special, quote=False).replace("'", "&#39;") in out.xref_get_key(an.xref, "RC")[1]
                     assert out.xref_get_key(an.xref, "DS")[0] != "null"
                 elif an.type[1] == "Line":
-                    assert out.xref_get_key(an.xref, "BS")[1].find("/D") != -1
+                    assert re.search(r"/D\s*\[\s*4 2\s*\]", out.xref_get_key(an.xref, "BS")[1])
         finally:
             out.close()
 
@@ -711,7 +723,8 @@ def test_prop39_ui_pure_helpers_hex_filter_and_path_escaping(r, g, b, path_s, se
     """0691f53, 2890dc9, bf1154d: _rgb_to_hex, _restore_filter_state, breakable_path."""
     assert re.fullmatch(r"#[0-9a-f]{6}", _rgb_to_hex(r, g, b))
     escaped = breakable_path(Path(path_s))
-    assert "<script" not in escaped and "&z" not in escaped
+    assert re.fullmatch(r"(?:[A-Za-z0-9 .\-]|&#\d+;|<wbr>)*", escaped)
+    assert html.unescape(escaped.replace("<wbr>", "")) == str(Path(path_s))
     import ui.phase3_review as p3
     orig = p3.st
     fake = MagicMock()
